@@ -3,6 +3,10 @@ import test from "node:test";
 import { buildSecretsUpload } from "../scripts/push-secrets.mjs";
 import { resolveAppBrand } from "../src/lib/app-brand";
 import {
+  isLocalDevAuthBypassActive,
+  isLoopbackHost,
+} from "../src/lib/env";
+import {
   brandCssVariables,
   normalizeHexColor,
   resolveBrand,
@@ -197,14 +201,96 @@ test("URL and studio contact normalizers reject SSRF/private hosts", () => {
   );
 });
 
-test("push-secrets strips DATABASE_URL_UNPOOLED before uploading to Cloudflare", () => {
+test("push-secrets strips DATABASE_URL_UNPOOLED and LOCAL_DEV_BYPASS_* before uploading to Cloudflare", () => {
   const { workerName, input } = buildSecretsUpload(
-    "CF_WORKER_NAME=my-galleries\nDATABASE_URL=postgres://pooled\nDATABASE_URL_UNPOOLED=postgres://owner\n",
+    "CF_WORKER_NAME=my-galleries\nDATABASE_URL=postgres://pooled\nDATABASE_URL_UNPOOLED=postgres://owner\nLOCAL_DEV_BYPASS_AUTH=true\nLOCAL_DEV_BYPASS_EMAIL=me@example.com\n",
     { env: {} },
   );
   assert.equal(workerName, "my-galleries");
   assert.doesNotMatch(input, /DATABASE_URL_UNPOOLED/);
+  assert.doesNotMatch(input, /LOCAL_DEV_BYPASS_AUTH/);
+  assert.doesNotMatch(input, /LOCAL_DEV_BYPASS_EMAIL/);
   assert.match(input, /DATABASE_URL=postgres:\/\/pooled/);
+
+  const demoUpload = buildSecretsUpload(
+    "CF_DEMO_WORKER_NAME=my-demo\nDATABASE_URL=postgres://demo\nLOCAL_DEV_BYPASS_AUTH=true\n",
+    { demo: true, env: {} },
+  );
+  assert.equal(demoUpload.workerName, "my-demo");
+  assert.doesNotMatch(demoUpload.input, /LOCAL_DEV_BYPASS_AUTH/);
+});
+
+test("local dev auth bypass only activates in dev mode on loopback hosts without public forwarded hosts", () => {
+  assert.equal(isLoopbackHost("http://localhost:4321/app"), true);
+  assert.equal(isLoopbackHost("http://127.0.0.1:4321/app"), true);
+  assert.equal(isLoopbackHost("http://[::1]:4321/app"), true);
+  assert.equal(isLoopbackHost("https://galleries.example.com/app"), false);
+
+  // Active only when all 4 guards pass
+  assert.equal(
+    isLocalDevAuthBypassActive({
+      isDev: true,
+      requestUrl: "http://localhost:4321/app",
+      env: { LOCAL_DEV_BYPASS_AUTH: "true" },
+    }),
+    true,
+  );
+  assert.equal(
+    isLocalDevAuthBypassActive({
+      isDev: true,
+      requestUrl: "http://127.0.0.1:4321/app",
+      forwardedHost: "localhost:4321",
+      env: { LOCAL_DEV_BYPASS_AUTH: "1" },
+    }),
+    true,
+  );
+
+  // Blocked in production builds even on localhost
+  assert.equal(
+    isLocalDevAuthBypassActive({
+      isDev: false,
+      requestUrl: "http://localhost:4321/app",
+      env: { LOCAL_DEV_BYPASS_AUTH: "true" },
+    }),
+    false,
+  );
+
+  // Blocked when flag is unset or false
+  assert.equal(
+    isLocalDevAuthBypassActive({
+      isDev: true,
+      requestUrl: "http://localhost:4321/app",
+      env: { LOCAL_DEV_BYPASS_AUTH: "false" },
+    }),
+    false,
+  );
+  assert.equal(
+    isLocalDevAuthBypassActive({
+      isDev: true,
+      requestUrl: "http://localhost:4321/app",
+      env: {},
+    }),
+    false,
+  );
+
+  // Blocked on non-loopback request hosts or tunneled forwarded hosts
+  assert.equal(
+    isLocalDevAuthBypassActive({
+      isDev: true,
+      requestUrl: "https://galleries.example.com/app",
+      env: { LOCAL_DEV_BYPASS_AUTH: "true" },
+    }),
+    false,
+  );
+  assert.equal(
+    isLocalDevAuthBypassActive({
+      isDev: true,
+      requestUrl: "http://localhost:4321/app",
+      forwardedHost: "preview.trycloudflare.com",
+      env: { LOCAL_DEV_BYPASS_AUTH: "true" },
+    }),
+    false,
+  );
 });
 
 test("gallery section label defaults to Folder and pluralizes custom labels cleanly", () => {

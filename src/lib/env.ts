@@ -28,6 +28,12 @@ export type AppEnv = AppBrandEnv & {
   CRM_WEBHOOK_SECRET?: string;
   CRON_SECRET?: string;
   RENEWAL_WEBHOOK_SECRET?: string;
+  /**
+   * Localhost-only dev auth bypass (`astro dev` + loopback host only).
+   * Ignored in production builds and stripped by `npm run secrets:push`.
+   */
+  LOCAL_DEV_BYPASS_AUTH?: string;
+  LOCAL_DEV_BYPASS_EMAIL?: string;
 };
 
 export function isMultiStudioSignupEnabled(
@@ -55,6 +61,50 @@ export function isDemoUserEmail(
 ): boolean {
   if (!email || !isDemoLoginEnabled(env)) return false;
   return email.trim().toLowerCase() === env.DEMO_EMAIL!.trim().toLowerCase();
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export function isLoopbackHost(
+  urlOrHost: string | URL | null | undefined,
+): boolean {
+  if (!urlOrHost) return false;
+  if (urlOrHost instanceof URL) {
+    return LOOPBACK_HOSTS.has(urlOrHost.hostname.toLowerCase());
+  }
+  const raw = urlOrHost.trim();
+  if (!raw) return false;
+  try {
+    const parsed = raw.includes("://") ? new URL(raw) : new URL(`http://${raw}`);
+    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Localhost-only auth bypass for local development (`astro dev`).
+ * Requires ALL of:
+ *   1. `isDev === true` (caller passes `import.meta.env.DEV`, which Vite folds to `false` in prod builds)
+ *   2. Explicit `LOCAL_DEV_BYPASS_AUTH=true` (or `"1"`)
+ *   3. Loopback request host (`localhost`, `127.0.0.1`, or `::1`)
+ *   4. No non-loopback `x-forwarded-host` (blocks tunnelled public traffic like ngrok/cloudflared)
+ */
+export function isLocalDevAuthBypassActive(opts: {
+  isDev: boolean;
+  requestUrl: string | URL;
+  forwardedHost?: string | null;
+  env: Pick<AppEnv, "LOCAL_DEV_BYPASS_AUTH">;
+}): boolean {
+  if (!opts.isDev) return false;
+  const flag = opts.env.LOCAL_DEV_BYPASS_AUTH?.trim().toLowerCase();
+  if (flag !== "true" && flag !== "1") return false;
+  if (!isLoopbackHost(opts.requestUrl)) return false;
+  if (opts.forwardedHost && opts.forwardedHost.trim()) {
+    const firstForwarded = opts.forwardedHost.split(",")[0]?.trim() ?? "";
+    if (!isLoopbackHost(firstForwarded)) return false;
+  }
+  return true;
 }
 
 function processEnv(): Record<string, string | undefined> {
@@ -154,5 +204,7 @@ export function readEnv(
     CRM_WEBHOOK_SECRET: merged.CRM_WEBHOOK_SECRET,
     CRON_SECRET: merged.CRON_SECRET,
     RENEWAL_WEBHOOK_SECRET: merged.RENEWAL_WEBHOOK_SECRET,
+    LOCAL_DEV_BYPASS_AUTH: merged.LOCAL_DEV_BYPASS_AUTH,
+    LOCAL_DEV_BYPASS_EMAIL: merged.LOCAL_DEV_BYPASS_EMAIL,
   };
 }

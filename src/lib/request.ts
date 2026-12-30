@@ -1,10 +1,16 @@
 import type { APIContext, AstroGlobal } from "astro";
-import { eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { createDb, getDatabaseUrl } from "../db";
-import { studios } from "../db/schema";
-import { getNeonSessionUser } from "./auth";
+import { studios, type Studio } from "../db/schema";
+import { getNeonSessionUser, type AuthUser } from "./auth";
 import { seedDemoStudioData } from "./demo";
-import { isDemoUserEmail, readAppBrand, readEnv, type AppEnv } from "./env";
+import {
+  isDemoUserEmail,
+  isLocalDevAuthBypassActive,
+  readAppBrand,
+  readEnv,
+  type AppEnv,
+} from "./env";
 import type { RateLimitKvLike } from "./security";
 import { ensureStudioForUser } from "./studio";
 
@@ -76,7 +82,59 @@ export async function getAppContext(_ctx: Ctx) {
 
 export async function requirePhotographer(ctx: Ctx) {
   const app = await getAppContext(ctx);
-  const user = await getNeonSessionUser(ctx, app.env);
+  let user = await getNeonSessionUser(ctx, app.env);
+
+  const localDevBypass = isLocalDevAuthBypassActive({
+    isDev: Boolean(import.meta.env.DEV),
+    requestUrl: ctx.request.url,
+    forwardedHost: ctx.request.headers.get("x-forwarded-host"),
+    env: app.env,
+  });
+
+  if (localDevBypass && (!user || isDemoUserEmail(user.email, app.env))) {
+    const preferredEmail = app.env.LOCAL_DEV_BYPASS_EMAIL?.trim() || "";
+    let existingStudio: Studio | undefined;
+    if (preferredEmail) {
+      existingStudio = await app.db.query.studios.findFirst({
+        where: sql`lower(${studios.contactEmail}) = ${preferredEmail.toLowerCase()}`,
+      });
+    }
+    if (!existingStudio) {
+      existingStudio = await app.db.query.studios.findFirst({
+        orderBy: [asc(studios.createdAt)],
+      });
+    }
+
+    const bypassEmail = preferredEmail || "local-dev@localhost";
+    const bypassUser: AuthUser = existingStudio
+      ? {
+          id: existingStudio.ownerUserId,
+          name: existingStudio.photographerName || existingStudio.name,
+          email: bypassEmail,
+        }
+      : {
+          id: "local-dev-user",
+          name: "Local Dev Photographer",
+          email: bypassEmail,
+        };
+
+    const studio =
+      existingStudio ?? (await ensureStudioForUser(app.db, bypassUser, app.env));
+    if (!studio) {
+      return { ...app, user: bypassUser, studio: null };
+    }
+
+    if ("locals" in ctx && ctx.locals && typeof ctx.locals === "object") {
+      (ctx.locals as { isDemoSession?: boolean; isLocalDevBypass?: boolean }).isDemoSession = false;
+      (ctx.locals as { isDemoSession?: boolean; isLocalDevBypass?: boolean }).isLocalDevBypass = true;
+    }
+
+    return {
+      ...app,
+      user: bypassUser,
+      studio,
+    };
+  }
 
   if (!user) {
     return { ...app, user: null, studio: null };
