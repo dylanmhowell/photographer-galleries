@@ -28,6 +28,9 @@ export type IconName =
   | "trash"
   | "code"
   | "file-text"
+  | "grip-vertical"
+  | "pencil"
+  | "arrow-up-down"
   | "portrait"
   | "landscape"
   | "square"
@@ -191,6 +194,30 @@ const { name, class: className = "size-5" } = Astro.props;
       <polyline points="14 2 14 8 20 8" />
       <line x1="8" y1="13" x2="16" y2="13" />
       <line x1="8" y1="17" x2="14" y2="17" />
+    </>
+  )}
+  {name === "grip-vertical" && (
+    <>
+      <circle cx="9" cy="5" r="1" />
+      <circle cx="9" cy="12" r="1" />
+      <circle cx="9" cy="19" r="1" />
+      <circle cx="15" cy="5" r="1" />
+      <circle cx="15" cy="12" r="1" />
+      <circle cx="15" cy="19" r="1" />
+    </>
+  )}
+  {name === "pencil" && (
+    <>
+      <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+      <path d="m15 5 4 4" />
+    </>
+  )}
+  {name === "arrow-up-down" && (
+    <>
+      <path d="m21 16-4 4-4-4" />
+      <path d="M17 20V4" />
+      <path d="m3 8 4-4 4 4" />
+      <path d="M7 4v16" />
     </>
   )}
   {name === "portrait" && (

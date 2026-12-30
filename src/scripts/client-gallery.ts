@@ -1,3 +1,9 @@
+import {
+  parseGallerySortMode,
+  sortGalleryPhotos,
+  type GallerySortMode,
+} from "../lib/gallery-order";
+
 type ClientPhoto = {
   id: string;
   sceneId: string | null;
@@ -6,6 +12,9 @@ type ClientPhoto = {
   width: number;
   height: number;
   alt: string;
+  sortOrder: number;
+  takenAt: string | null;
+  createdAt?: string | null;
   hiddenByClient: boolean;
   hiddenByPhotographer: boolean;
 };
@@ -35,6 +44,7 @@ type ClientGalleryState = {
     singular: string;
     plural: string;
   };
+  initialSort?: GallerySortMode;
   scenes: ClientScene[];
   photos: ClientPhoto[];
   favoriteLists: ClientFavoriteList[];
@@ -129,6 +139,10 @@ function initClientGallery(): void {
   let manifestRequestSeq = 0;
 
   // DOM references
+  const photoGrid = root.querySelector<HTMLElement>("[data-photo-grid]");
+  const sortSelect = root.querySelector(
+    "[data-gallery-sort-select]",
+  ) as HTMLSelectElement | null;
   const tabButtons = Array.from(
     root.querySelectorAll<HTMLButtonElement>("[data-filter-tab]"),
   );
@@ -234,6 +248,35 @@ function initClientGallery(): void {
   function getFilteredPhotos(): ClientPhoto[] {
     const favSet = getActiveFavoriteSet();
     return state.photos.filter((p) => matchesTab(p, activeTab, favSet));
+  }
+
+  function applyPhotoSort(mode: GallerySortMode, updateUrl = true): void {
+    state.photos = sortGalleryPhotos(state.photos, mode);
+
+    if (photoGrid) {
+      const frag = document.createDocumentFragment();
+      for (const photo of state.photos) {
+        const tile = tileMap.get(photo.id);
+        if (tile) frag.appendChild(tile);
+      }
+      photoGrid.appendChild(frag);
+    }
+
+    if (sortSelect && sortSelect.value !== mode) {
+      sortSelect.value = mode;
+    }
+
+    if (updateUrl) {
+      const url = new URL(window.location.href);
+      if (mode === "default") {
+        url.searchParams.delete("sort");
+      } else {
+        url.searchParams.set("sort", mode);
+      }
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+
+    renderGridAndCounts();
   }
 
   function updateFavoritesSelect(): void {
@@ -845,6 +888,10 @@ function initClientGallery(): void {
   favoritesSelect?.addEventListener("change", () => {
     activeListId = favoritesSelect.value || null;
     renderGridAndCounts();
+  });
+
+  sortSelect?.addEventListener("change", () => {
+    applyPhotoSort(parseGallerySortMode(sortSelect.value), true);
   });
 
   newListBtn?.addEventListener("click", () => {

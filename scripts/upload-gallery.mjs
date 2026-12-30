@@ -19,6 +19,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { createDb } from "../src/db/index.ts";
 import { galleries, photos, scenes } from "../src/db/schema.ts";
 import { crc32Hex } from "../src/lib/crc32.ts";
+import { extractExifTakenAt } from "../src/lib/exif.ts";
 import { normalizeSceneNameFromFolder } from "../src/lib/galleries.ts";
 import { createId, slugify } from "../src/lib/id.ts";
 import {
@@ -208,6 +209,7 @@ async function main() {
       const sortOrder = nextSort + idx;
       try {
         const fullBuffer = await fs.readFile(item.filePath);
+        const takenAtIso = extractExifTakenAt(fullBuffer);
         const image = sharp(fullBuffer).rotate();
         const meta = await image.metadata();
         const width = meta.width || 1;
@@ -277,6 +279,7 @@ async function main() {
           webBytes: webBuf.byteLength,
           webCrc32: crc32Hex(new Uint8Array(webBuf)),
           thumbBytes: thumbBuf.byteLength,
+          takenAt: takenAtIso ? new Date(takenAtIso) : null,
           sortOrder,
         });
 

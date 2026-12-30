@@ -219,10 +219,12 @@ function initGalleryBulkActions(): void {
         input.value = currentPathWithQuery;
       }
 
+      const currentSort = url.searchParams.get("sort");
       for (const link of sceneLinks) {
         const sceneVal = link.dataset.sceneFilterLink || "all";
         const nextParams = new URLSearchParams();
         if (sceneVal !== "all") nextParams.set("scene", sceneVal);
+        if (currentSort) nextParams.set("sort", currentSort);
         if (next !== "all") nextParams.set("orientation", next);
         const qs = nextParams.toString();
         link.href = qs

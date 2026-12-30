@@ -54,6 +54,8 @@ const NOTICES: Record<string, string> = {
   scene_added: "Folder added.",
   scene_updated: "Folder updated.",
   scene_deleted: "Folder deleted.",
+  scene_reordered: "Folders reordered.",
+  photos_sorted: "Gallery photo order saved.",
   photos_moved: "Selected photos updated.",
   photos_deleted: "Selected photos deleted.",
   photos_favorited: "Selected photos added to favorites.",
@@ -77,6 +79,7 @@ export function resolveNotice(
   if (code === "scene_added") return `${label.singular} added.`;
   if (code === "scene_updated") return `${label.singular} updated.`;
   if (code === "scene_deleted") return `${label.singular} deleted.`;
+  if (code === "scene_reordered") return `${label.plural} reordered.`;
   if (code === "photos_moved") {
     return `Selected photos moved to ${label.singularLower}.`;
   }
