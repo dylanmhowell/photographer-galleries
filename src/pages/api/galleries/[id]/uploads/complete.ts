@@ -20,6 +20,7 @@ const completeSchema = z.object({
         webBytes: z.number().int().min(1).max(50_000_000),
         webCrc32: z.string().regex(/^[0-9a-f]{8}$/i),
         thumbBytes: z.number().int().min(1).max(10_000_000),
+        takenAt: z.iso.datetime().nullable().optional(),
       }),
     )
     .min(1)
@@ -91,6 +92,7 @@ export const POST: APIRoute = async (context) => {
     webBytes: p.webBytes,
     webCrc32: p.webCrc32.toLowerCase(),
     thumbBytes: p.thumbBytes,
+    takenAt: p.takenAt ? new Date(p.takenAt) : null,
     sortOrder: nextSort++,
   }));
 

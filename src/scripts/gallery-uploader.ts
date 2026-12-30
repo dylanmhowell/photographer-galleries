@@ -1,4 +1,5 @@
 import { crc32Hex } from "../lib/crc32";
+import { extractExifTakenAt } from "../lib/exif";
 
 type QueuedFile = {
   clientFileId: string;
@@ -26,6 +27,7 @@ type PreparedPhoto = {
   webCrc32: string;
   fullBytes: Uint8Array;
   fullCrc32: string;
+  takenAt: string | null;
 };
 
 const THUMB_MAX_EDGE = 600;
@@ -84,6 +86,7 @@ async function preparePhotoVariants(file: File): Promise<PreparedPhoto> {
 
   try {
     const fullBytes = new Uint8Array(fullBuffer);
+    const takenAt = extractExifTakenAt(fullBytes);
     const [thumbBytes, webBytes] = await Promise.all([
       encodeScaledCanvas(bitmap, THUMB_MAX_EDGE, "image/webp", 0.8),
       encodeScaledCanvas(bitmap, WEB_MAX_EDGE, "image/jpeg", 0.86),
@@ -97,6 +100,7 @@ async function preparePhotoVariants(file: File): Promise<PreparedPhoto> {
       webCrc32: crc32Hex(webBytes),
       fullBytes,
       fullCrc32: crc32Hex(fullBytes),
+      takenAt,
     };
   } finally {
     bitmap.close();
@@ -318,7 +322,7 @@ function initUploader(): void {
           initData.items.map((item) => [item.clientFileId, item]),
         );
 
-        const finishedMetadata: Array<{
+        type UploadedMeta = {
           photoId: string;
           sceneId: string | null;
           filename: string;
@@ -330,12 +334,18 @@ function initUploader(): void {
           webBytes: number;
           webCrc32: string;
           thumbBytes: number;
-        }> = [];
+          takenAt: string | null;
+        };
+
+        const finishedBySlot: Array<UploadedMeta | null> = new Array(
+          batch.length,
+        ).fill(null);
 
         let cursor = 0;
         async function worker(): Promise<void> {
           while (cursor < batch.length) {
-            const next = batch[cursor++]!;
+            const slotIdx = cursor++;
+            const next = batch[slotIdx]!;
             const target = itemsByClientId.get(next.clientFileId);
             if (!target) continue;
             try {
@@ -345,7 +355,7 @@ function initUploader(): void {
                 putObject(target.targets.web, prepared.webBytes),
                 putObject(target.targets.full, prepared.fullBytes),
               ]);
-              finishedMetadata.push({
+              finishedBySlot[slotIdx] = {
                 photoId: target.photoId,
                 sceneId: target.sceneId,
                 filename: next.file.name,
@@ -357,7 +367,8 @@ function initUploader(): void {
                 webBytes: prepared.webBytes.byteLength,
                 webCrc32: prepared.webCrc32,
                 thumbBytes: prepared.thumbBytes.byteLength,
-              });
+                takenAt: prepared.takenAt,
+              };
               completed += 1;
             } catch (err) {
               failed += 1;
@@ -376,6 +387,10 @@ function initUploader(): void {
             { length: Math.min(UPLOAD_CONCURRENCY, batch.length) },
             () => worker(),
           ),
+        );
+
+        const finishedMetadata = finishedBySlot.filter(
+          (item): item is UploadedMeta => item !== null,
         );
 
         if (finishedMetadata.length > 0) {
