@@ -9,6 +9,449 @@ export const BLOG_STORY_ROW_LAYOUTS = [
   "2-left-1-right",
 ] as const;
 
+export const BLOG_LAYOUT_PRESETS = [
+  "single",
+  "organized",
+  "editorial",
+  "full",
+] as const;
+
+export type BlogLayoutPreset = (typeof BLOG_LAYOUT_PRESETS)[number];
+
+export const DEFAULT_BLOG_LAYOUT_PRESET: BlogLayoutPreset = "single";
+
+export const BLOG_LAYOUT_PRESET_META: Record<
+  BlogLayoutPreset,
+  { label: string; description: string }
+> = {
+  single: {
+    label: "Single",
+    description: "Full-width landscapes with balanced 2-up portrait pairs.",
+  },
+  organized: {
+    label: "Organized",
+    description: "Clean uniform 2-up and 3-up grids with hero openers.",
+  },
+  editorial: {
+    label: "Editorial",
+    description: "Magazine rhythm mixing full-width heroes, pairs, and collages.",
+  },
+  full: {
+    label: "Full",
+    description: "Dense edge-to-edge mosaic of collages, pairs, and trios.",
+  },
+};
+
+export function isBlogLayoutPreset(value: unknown): value is BlogLayoutPreset {
+  return (
+    typeof value === "string" &&
+    (BLOG_LAYOUT_PRESETS as readonly string[]).includes(value)
+  );
+}
+
+export type AutoLayoutPhotoInput = {
+  id: string;
+  width: number;
+  height: number;
+};
+
+function isPortraitPhoto(photo: AutoLayoutPhotoInput): boolean {
+  const w = Math.max(1, photo.width || 1);
+  const h = Math.max(1, photo.height || 1);
+  return h > w * 1.05;
+}
+
+function isLandscapePhoto(photo: AutoLayoutPhotoInput): boolean {
+  const w = Math.max(1, photo.width || 1);
+  const h = Math.max(1, photo.height || 1);
+  return w >= h * 1.05;
+}
+
+function makeDefaultRowBlockId(index: number): string {
+  return `blk_auto_${index + 1}`;
+}
+
+/**
+ * Automatically arranges an ordered sequence of photos into crisp,
+ * caption-free `row` blocks matching the chosen layout preset.
+ *
+ * Guarantees:
+ * - Preserves exact chronological input order (every photo appears once)
+ * - Omits row captions by default
+ * - Respects portrait vs. landscape orientation so photos pair naturally
+ */
+export function autoBuildStoryRows(
+  photos: readonly AutoLayoutPhotoInput[],
+  preset: BlogLayoutPreset = DEFAULT_BLOG_LAYOUT_PRESET,
+  createIdFn: (index: number) => string = makeDefaultRowBlockId,
+): Extract<BlogStoryBlock, { type: "row" }>[] {
+  if (photos.length === 0) return [];
+
+  const rows: Extract<BlogStoryBlock, { type: "row" }>[] = [];
+  const pushRow = (
+    layout: BlogStoryRowLayout,
+    slice: readonly AutoLayoutPhotoInput[],
+  ) => {
+    if (slice.length === 0) return;
+    rows.push({
+      id: createIdFn(rows.length),
+      type: "row",
+      layout,
+      photoIds: slice.map((p) => p.id),
+    });
+  };
+
+  if (preset === "single") {
+    // Full-width 1-up for landscapes; pair portraits (with another portrait or
+    // adjacent landscape) into aspect-ratio-balanced 2-up rows with zero crop.
+    let i = 0;
+    while (i < photos.length) {
+      const current = photos[i]!;
+      const remaining = photos.length - i;
+      if (isLandscapePhoto(current) || remaining === 1) {
+        pushRow("1-up", [current]);
+        i += 1;
+      } else {
+        pushRow("2-up", [current, photos[i + 1]!]);
+        i += 2;
+      }
+    }
+    return rows;
+  }
+
+  if (preset === "organized") {
+    // Structured uniform grids: full-width landscape opener, 3-up portrait
+    // groupings (avoiding 4 -> 3+1 orphans), crisp 2-up pairs, occasional breather.
+    let i = 0;
+    let sinceSingle = 0;
+    while (i < photos.length) {
+      const remaining = photos.length - i;
+      const p0 = photos[i]!;
+
+      if (i === 0 && isLandscapePhoto(p0)) {
+        pushRow("1-up", [p0]);
+        i += 1;
+        sinceSingle = 0;
+        continue;
+      }
+
+      if (remaining === 1) {
+        pushRow("1-up", [p0]);
+        i += 1;
+        break;
+      }
+
+      // Count consecutive portraits starting at i
+      let portraitRun = 0;
+      while (
+        i + portraitRun < photos.length &&
+        isPortraitPhoto(photos[i + portraitRun]!)
+      ) {
+        portraitRun += 1;
+      }
+
+      if (portraitRun >= 3 && portraitRun !== 4) {
+        pushRow("3-up", photos.slice(i, i + 3));
+        i += 3;
+        sinceSingle += 1;
+        continue;
+      }
+
+      if (sinceSingle >= 3 && isLandscapePhoto(p0) && remaining >= 3) {
+        pushRow("1-up", [p0]);
+        i += 1;
+        sinceSingle = 0;
+        continue;
+      }
+
+      if (remaining === 3 && !isLandscapePhoto(p0)) {
+        pushRow("3-up", photos.slice(i, i + 3));
+        i += 3;
+        sinceSingle += 1;
+        continue;
+      }
+
+      pushRow("2-up", photos.slice(i, i + 2));
+      i += 2;
+      sinceSingle += 1;
+    }
+    return rows;
+  }
+
+  if (preset === "editorial") {
+    // Magazine cadence: hero 1-up, 2-up pair, asymmetric collage (portrait in
+    // primary slot when naturally positioned at index 0 or 2), then breather.
+    let i = 0;
+    let beat = 0;
+    let flipCollage = false;
+
+    while (i < photos.length) {
+      const remaining = photos.length - i;
+      const p0 = photos[i]!;
+
+      if (remaining === 1) {
+        pushRow("1-up", [p0]);
+        i += 1;
+        break;
+      }
+
+      if (i === 0) {
+        if (isLandscapePhoto(p0)) {
+          pushRow("1-up", [p0]);
+          i += 1;
+        } else {
+          pushRow("2-up", photos.slice(i, i + 2));
+          i += 2;
+        }
+        beat = 1;
+        continue;
+      }
+
+      const phase = beat % 4;
+      if (phase === 1) {
+        pushRow("2-up", photos.slice(i, i + 2));
+        i += 2;
+      } else if (phase === 2) {
+        if (isLandscapePhoto(p0)) {
+          pushRow("1-up", [p0]);
+          i += 1;
+        } else {
+          pushRow("2-up", photos.slice(i, i + 2));
+          i += 2;
+        }
+      } else if (phase === 3) {
+        if (remaining >= 3) {
+          const trio = photos.slice(i, i + 3);
+          let layout: BlogStoryRowLayout;
+          if (isPortraitPhoto(trio[0]!) && !isPortraitPhoto(trio[2]!)) {
+            layout = "1-left-2-right";
+          } else if (isPortraitPhoto(trio[2]!) && !isPortraitPhoto(trio[0]!)) {
+            layout = "2-left-1-right";
+          } else {
+            layout = flipCollage ? "2-left-1-right" : "1-left-2-right";
+          }
+          flipCollage = !flipCollage;
+          pushRow(layout, trio);
+          i += 3;
+        } else {
+          pushRow("2-up", photos.slice(i, i + 2));
+          i += 2;
+        }
+      } else {
+        if (isLandscapePhoto(p0)) {
+          pushRow("1-up", [p0]);
+          i += 1;
+        } else {
+          pushRow("2-up", photos.slice(i, i + 2));
+          i += 2;
+        }
+      }
+      beat += 1;
+    }
+    return rows;
+  }
+
+  // preset === "full": dense mosaic of collages, pairs, and trios after hero opener.
+  let i = 0;
+  let step = 0;
+  const fullCycle: readonly BlogStoryRowLayout[] = [
+    "1-left-2-right",
+    "2-up",
+    "2-left-1-right",
+    "3-up",
+    "2-up",
+  ];
+
+  while (i < photos.length) {
+    const remaining = photos.length - i;
+    const p0 = photos[i]!;
+
+    if (remaining === 1) {
+      pushRow("1-up", [p0]);
+      i += 1;
+      break;
+    }
+
+    if (i === 0 && isLandscapePhoto(p0)) {
+      pushRow("1-up", [p0]);
+      i += 1;
+      continue;
+    }
+
+    if (remaining === 2) {
+      pushRow("2-up", photos.slice(i, i + 2));
+      i += 2;
+      break;
+    }
+
+    const desired = fullCycle[step % fullCycle.length]!;
+    if (desired === "2-up") {
+      pushRow("2-up", photos.slice(i, i + 2));
+      i += 2;
+    } else if (desired === "3-up") {
+      pushRow("3-up", photos.slice(i, i + 3));
+      i += 3;
+    } else {
+      const trio = photos.slice(i, i + 3);
+      let layout = desired;
+      if (isPortraitPhoto(trio[0]!) && !isPortraitPhoto(trio[2]!)) {
+        layout = "1-left-2-right";
+      } else if (isPortraitPhoto(trio[2]!) && !isPortraitPhoto(trio[0]!)) {
+        layout = "2-left-1-right";
+      }
+      pushRow(layout, trio);
+      i += 3;
+    }
+    step += 1;
+  }
+
+  return rows;
+}
+
+function toAutoLayoutPhoto(
+  id: string,
+  photosById: ReadonlyMap<string, Pick<AutoLayoutPhotoInput, "width" | "height">>,
+): AutoLayoutPhotoInput {
+  const found = photosById.get(id);
+  return {
+    id,
+    width: found?.width ?? 1500,
+    height: found?.height ?? 1000,
+  };
+}
+
+/**
+ * Reflows every contiguous run of photo rows in `blocks` using `preset`,
+ * preserving all `heading` and `text` blocks in their original positions.
+ */
+export function reflowStoryBlocksWithPreset(
+  blocks: readonly BlogStoryBlock[],
+  photosById: ReadonlyMap<string, Pick<AutoLayoutPhotoInput, "width" | "height">>,
+  preset: BlogLayoutPreset,
+  createIdFn: (index: number) => string = makeDefaultRowBlockId,
+): BlogStoryBlock[] {
+  const result: BlogStoryBlock[] = [];
+  let runPhotoIds: string[] = [];
+  let idCounter = 0;
+  const nextId = () => createIdFn(idCounter++);
+
+  const flushRun = () => {
+    if (runPhotoIds.length === 0) return;
+    const photoInputs = runPhotoIds.map((id) => toAutoLayoutPhoto(id, photosById));
+    const built = autoBuildStoryRows(photoInputs, preset, nextId);
+    result.push(...built);
+    runPhotoIds = [];
+  };
+
+  for (const block of blocks) {
+    if (block.type === "row") {
+      runPhotoIds.push(...block.photoIds);
+    } else {
+      flushRun();
+      result.push({ ...block });
+    }
+  }
+  flushRun();
+
+  return result;
+}
+
+/**
+ * Appends `newPhotoIds` to the trailing photo section of `blocks` and
+ * self-builds that trailing photo section using `preset` (preserving earlier
+ * blocks before the last heading/text block).
+ */
+export function appendPhotosWithAutoLayout(
+  blocks: readonly BlogStoryBlock[],
+  newPhotoIds: readonly string[],
+  photosById: ReadonlyMap<string, Pick<AutoLayoutPhotoInput, "width" | "height">>,
+  preset: BlogLayoutPreset,
+  createIdFn: (index: number) => string = makeDefaultRowBlockId,
+): BlogStoryBlock[] {
+  const cleanedNew = newPhotoIds.map((id) => id.trim()).filter(Boolean);
+  if (cleanedNew.length === 0) {
+    return blocks.map((b) =>
+      b.type === "row" ? { ...b, photoIds: [...b.photoIds] } : { ...b },
+    );
+  }
+
+  // Find the index after the last non-row block (heading or text).
+  let splitIdx = blocks.length;
+  while (splitIdx > 0 && blocks[splitIdx - 1]!.type === "row") {
+    splitIdx -= 1;
+  }
+
+  const prefix = blocks
+    .slice(0, splitIdx)
+    .map((b) => (b.type === "row" ? { ...b, photoIds: [...b.photoIds] } : { ...b }));
+  const trailingIds: string[] = [];
+  for (let i = splitIdx; i < blocks.length; i += 1) {
+    const blk = blocks[i]!;
+    if (blk.type === "row") {
+      trailingIds.push(...blk.photoIds);
+    }
+  }
+  trailingIds.push(...cleanedNew);
+
+  const built = autoBuildStoryRows(
+    trailingIds.map((id) => toAutoLayoutPhoto(id, photosById)),
+    preset,
+    createIdFn,
+  );
+  return [...prefix, ...built];
+}
+
+/**
+ * Removes all occurrences of `photoId` from photo rows and reflows only the
+ * contiguous photo section(s) that were affected, keeping all other sections
+ * and headings/text intact.
+ */
+export function removePhotoAndReflow(
+  blocks: readonly BlogStoryBlock[],
+  photoId: string,
+  photosById: ReadonlyMap<string, Pick<AutoLayoutPhotoInput, "width" | "height">>,
+  preset: BlogLayoutPreset,
+  createIdFn: (index: number) => string = makeDefaultRowBlockId,
+): BlogStoryBlock[] {
+  const result: BlogStoryBlock[] = [];
+  let runBlocks: Extract<BlogStoryBlock, { type: "row" }>[] = [];
+  let idCounter = 0;
+  const nextId = () => createIdFn(idCounter++);
+
+  const flushRun = () => {
+    if (runBlocks.length === 0) return;
+    const touched = runBlocks.some((b) => b.photoIds.includes(photoId));
+    if (!touched) {
+      result.push(...runBlocks.map((b) => ({ ...b, photoIds: [...b.photoIds] })));
+    } else {
+      const remainingIds = runBlocks
+        .flatMap((b) => b.photoIds)
+        .filter((id) => id !== photoId);
+      if (remainingIds.length > 0) {
+        const built = autoBuildStoryRows(
+          remainingIds.map((id) => toAutoLayoutPhoto(id, photosById)),
+          preset,
+          nextId,
+        );
+        result.push(...built);
+      }
+    }
+    runBlocks = [];
+  };
+
+  for (const block of blocks) {
+    if (block.type === "row") {
+      runBlocks.push(block);
+    } else {
+      flushRun();
+      result.push({ ...block });
+    }
+  }
+  flushRun();
+
+  return result;
+}
+
 export const ROW_LAYOUT_SLOT_COUNT: Record<BlogStoryRowLayout, number> = {
   "1-up": 1,
   "2-up": 2,

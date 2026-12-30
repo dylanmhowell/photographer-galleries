@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { BlogStoryBlock } from "../src/db/schema";
 import {
+  BLOG_STORY_LAYOUT_CSS,
   type BlogExportPhoto,
   type BlogExportStory,
   buildBlogMediaUrl,
@@ -14,11 +15,18 @@ import {
   renderSimpleMarkdownToHtml,
 } from "../src/lib/blog-export";
 import {
+  type AutoLayoutPhotoInput,
+  BLOG_LAYOUT_PRESETS,
+  appendPhotosWithAutoLayout,
+  autoBuildStoryRows,
   canServeBlogMedia,
   extractStoryPhotoIds,
+  isBlogLayoutPreset,
   normalizeBlogStoryBlocks,
   normalizeStorySlug,
   normalizeTagList,
+  reflowStoryBlocksWithPreset,
+  removePhotoAndReflow,
 } from "../src/lib/blog-stories";
 
 test("normalizeBlogStoryBlocks validates layouts, enforces slot limits, deduplicates IDs, and filters allowed photos", () => {
@@ -552,4 +560,162 @@ test("generateStandaloneHtml outputs zero-JS WordPress/Showit/Squarespace HTML w
   );
 
   assert.equal(renderSimpleMarkdownToHtml("Line 1\nLine 2"), "<p>Line 1<br />\nLine 2</p>");
+});
+
+test("autoBuildStoryRows builds Pic-Time-style Single, Organized, Editorial, and Full layouts in order with zero captions", () => {
+  const land = (id: string): AutoLayoutPhotoInput => ({ id, width: 3000, height: 2000 });
+  const port = (id: string): AutoLayoutPhotoInput => ({ id, width: 2000, height: 3000 });
+
+  // Representative wedding sequence: landscapes, portrait pairs, portrait+landscape, trailing landscape
+  const sequence: AutoLayoutPhotoInput[] = [
+    land("l1"),
+    land("l2"),
+    port("p1"),
+    port("p2"),
+    land("l3"),
+    port("p3"),
+    land("l4"),
+    port("p4"),
+    port("p5"),
+    land("l5"),
+  ];
+
+  // Single preset: full-width 1-up for landscapes; balanced 2-up for portrait+portrait and portrait+landscape
+  const singleRows = autoBuildStoryRows(sequence, "single");
+  assert.deepEqual(
+    singleRows.map((r) => [r.layout, r.photoIds]),
+    [
+      ["1-up", ["l1"]],
+      ["1-up", ["l2"]],
+      ["2-up", ["p1", "p2"]],
+      ["1-up", ["l3"]],
+      ["2-up", ["p3", "l4"]],
+      ["2-up", ["p4", "p5"]],
+      ["1-up", ["l5"]],
+    ],
+  );
+
+  // Organized preset avoids 4 -> 3+1 portrait orphans (4 consecutive portraits -> 2-up + 2-up)
+  const fourPortraits = [port("a"), port("b"), port("c"), port("d")];
+  const orgFour = autoBuildStoryRows(fourPortraits, "organized");
+  assert.deepEqual(
+    orgFour.map((r) => [r.layout, r.photoIds]),
+    [
+      ["2-up", ["a", "b"]],
+      ["2-up", ["c", "d"]],
+    ],
+  );
+
+  // Organized preset groups 3 portraits into 3-up after a landscape hero opener
+  const orgTrio = autoBuildStoryRows([land("hero"), port("p1"), port("p2"), port("p3")], "organized");
+  assert.deepEqual(
+    orgTrio.map((r) => [r.layout, r.photoIds]),
+    [
+      ["1-up", ["hero"]],
+      ["3-up", ["p1", "p2", "p3"]],
+    ],
+  );
+
+  // Every preset preserves exact photo order, drops zero photos, and omits captions by default
+  for (const preset of BLOG_LAYOUT_PRESETS) {
+    assert.equal(isBlogLayoutPreset(preset), true);
+    const built = autoBuildStoryRows(sequence, preset);
+    const flattened = built.flatMap((r) => r.photoIds);
+    assert.deepEqual(
+      flattened,
+      sequence.map((p) => p.id),
+      `Preset ${preset} must preserve exact photo order`,
+    );
+    for (const row of built) {
+      assert.equal("caption" in row, false, `Preset ${preset} must omit captions by default`);
+    }
+  }
+
+  assert.equal(isBlogLayoutPreset("unknown"), false);
+});
+
+test("reflowStoryBlocksWithPreset, appendPhotosWithAutoLayout, and removePhotoAndReflow preserve headings/text and self-build cleanly", () => {
+  const photosById = new Map<string, { width: number; height: number }>([
+    ["l1", { width: 3000, height: 2000 }],
+    ["l2", { width: 3000, height: 2000 }],
+    ["p1", { width: 2000, height: 3000 }],
+    ["p2", { width: 2000, height: 3000 }],
+    ["l3", { width: 3000, height: 2000 }],
+  ]);
+
+  // Self-build one photo at a time in Single mode:
+  // 1. Click landscape -> 1-up
+  let blocks: BlogStoryBlock[] = appendPhotosWithAutoLayout([], ["l1"], photosById, "single");
+  assert.deepEqual(
+    blocks.map((b) => (b.type === "row" ? [b.layout, b.photoIds] : [b.type])),
+    [["1-up", ["l1"]]],
+  );
+
+  // 2. Click first portrait -> 1-up (waiting for partner)
+  blocks = appendPhotosWithAutoLayout(blocks, ["p1"], photosById, "single");
+  assert.deepEqual(
+    blocks.map((b) => (b.type === "row" ? [b.layout, b.photoIds] : [b.type])),
+    [
+      ["1-up", ["l1"]],
+      ["1-up", ["p1"]],
+    ],
+  );
+
+  // 3. Click second portrait -> automatically pairs [p1, p2] into 2-up!
+  blocks = appendPhotosWithAutoLayout(blocks, ["p2"], photosById, "single");
+  assert.deepEqual(
+    blocks.map((b) => (b.type === "row" ? [b.layout, b.photoIds] : [b.type])),
+    [
+      ["1-up", ["l1"]],
+      ["2-up", ["p1", "p2"]],
+    ],
+  );
+
+  // Insert a heading + text block, then append more photos -> earlier rows stay untouched
+  blocks.push(
+    { id: "h_mid", type: "heading", level: 2, text: "Ceremony" },
+    { id: "t_mid", type: "text", markdown: "Under the pines." },
+  );
+  blocks = appendPhotosWithAutoLayout(blocks, ["l2", "l3"], photosById, "single");
+  assert.equal(blocks[2]!.type, "heading");
+  assert.equal(blocks[3]!.type, "text");
+  assert.deepEqual(
+    blocks.slice(4).map((b) => (b.type === "row" ? [b.layout, b.photoIds] : [b.type])),
+    [
+      ["1-up", ["l2"]],
+      ["1-up", ["l3"]],
+    ],
+  );
+
+  // Reflow entire story into Organized preset: headings & text stay in place
+  const organized = reflowStoryBlocksWithPreset(blocks, photosById, "organized");
+  assert.equal(organized[2]!.type, "heading");
+  assert.equal(organized[3]!.type, "text");
+  assert.deepEqual(
+    organized.slice(4).map((b) => (b.type === "row" ? [b.layout, b.photoIds] : [b.type])),
+    [
+      ["1-up", ["l2"]],
+      ["1-up", ["l3"]],
+    ],
+  );
+
+  // Remove p1 -> p2 gracefully becomes 1-up without touching rows after the heading
+  const afterRemove = removePhotoAndReflow(blocks, "p1", photosById, "single");
+  assert.deepEqual(
+    afterRemove.slice(0, 2).map((b) => (b.type === "row" ? [b.layout, b.photoIds] : [b.type])),
+    [
+      ["1-up", ["l1"]],
+      ["1-up", ["p2"]],
+    ],
+  );
+  assert.equal(afterRemove[2]!.type, "heading");
+});
+
+test("BLOG_STORY_LAYOUT_CSS enforces sharp edges (zero border-radius) and uniform grid spacing", () => {
+  const radiusValues = [
+    ...BLOG_STORY_LAYOUT_CSS.matchAll(/border-radius:\s*([^;]+);/g),
+  ].map((m) => m[1]!.trim());
+  assert.ok(radiusValues.length >= 2);
+  assert.ok(radiusValues.every((v) => v === "0"));
+  assert.match(BLOG_STORY_LAYOUT_CSS, /--pg-story-gap/);
 });

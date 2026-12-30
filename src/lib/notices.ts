@@ -49,7 +49,7 @@ const NOTICES: Record<string, string> = {
   scene_added: "Scene added.",
   scene_updated: "Scene updated.",
   scene_deleted: "Scene deleted.",
-  story_created: "Blog story draft created. Pick photos from the drawer to compose your layout.",
+  story_created: "Blog story draft created. Pick photos from the gallery drawer to auto-build your layout.",
   story_saved: "Blog story saved.",
   story_deleted: "Blog story deleted.",
 };
