@@ -12,7 +12,7 @@ Designed to run standalone or pair seamlessly with [photographer-crm](https://gi
 
 ## Three-Tier Access Model
 
-1. **Admin (Photographer):** Full Neon Auth login (`ALLOW_SIGNUP=false` single-owner mode by default). Manages galleries, scenes, uploads, studio branding, guest lists, blog stories, and CRM delivery.
+1. **Admin (Photographer):** Full Neon Auth login (`ALLOW_SIGNUP=false` single-owner mode by default). Manages galleries, folders (customizable grouping label in Settings), uploads, studio branding, guest lists, blog stories, and CRM delivery.
 2. **Client (Couple / Primary Subject):** Receives a private Client Link (`/g/<slug>/client/<token>`), which sets an `HttpOnly` signed session cookie and redirects to the clean `/g/<slug>` URL so sharing the address bar never leaks Client privileges. Clients can hide/unhide photos from guests, download full-res files, and manage Favorites lists.
 3. **Guests (Friends, Family, Vendors):** Never forced to create passwords. Depending on the gallery's privacy level, guests enter their email (and optional shared gallery password) to browse, heart Favorites, and download permitted sizes.
 

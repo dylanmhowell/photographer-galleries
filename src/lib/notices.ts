@@ -1,3 +1,8 @@
+import {
+  resolveGallerySectionLabel,
+  type GallerySectionLabel,
+} from "./studio";
+
 const ERRORS: Record<string, string> = {
   invalid_credentials: "Incorrect email or password.",
   rate_limited: "Too many attempts. Please wait a few minutes and try again.",
@@ -46,9 +51,13 @@ const NOTICES: Record<string, string> = {
   client_link_rotated:
     "New private Client Link generated — copy it now; the previous link no longer works.",
   crm_delivered: "Gallery delivered to photographer-crm client portal.",
-  scene_added: "Scene added.",
-  scene_updated: "Scene updated.",
-  scene_deleted: "Scene deleted.",
+  scene_added: "Folder added.",
+  scene_updated: "Folder updated.",
+  scene_deleted: "Folder deleted.",
+  photos_moved: "Selected photos updated.",
+  photos_deleted: "Selected photos deleted.",
+  photos_favorited: "Selected photos added to favorites.",
+  photos_unfavorited: "Selected photos removed from favorites.",
   story_created: "Blog story draft created. Pick photos from the gallery drawer to auto-build your layout.",
   story_saved: "Blog story saved.",
   story_deleted: "Blog story deleted.",
@@ -59,7 +68,17 @@ export function resolveError(code: string | null): string | null {
   return ERRORS[code] ?? "Something went wrong. Please try again.";
 }
 
-export function resolveNotice(code: string | null): string | null {
+export function resolveNotice(
+  code: string | null,
+  sectionLabel?: GallerySectionLabel,
+): string | null {
   if (!code) return null;
+  const label = sectionLabel ?? resolveGallerySectionLabel();
+  if (code === "scene_added") return `${label.singular} added.`;
+  if (code === "scene_updated") return `${label.singular} updated.`;
+  if (code === "scene_deleted") return `${label.singular} deleted.`;
+  if (code === "photos_moved") {
+    return `Selected photos moved to ${label.singularLower}.`;
+  }
   return NOTICES[code] ?? null;
 }

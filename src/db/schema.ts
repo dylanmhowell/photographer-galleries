@@ -107,6 +107,8 @@ export const studios = pgTable(
     crmWebhookSecretEnc: text("crm_webhook_secret_enc"),
     /** Optional default HTTPS base URL for decoupled blog exports (e.g. website R2/CDN bucket) */
     blogMediaBaseUrl: text("blog_media_base_url"),
+    /** Customizable singular label for photo groups inside galleries (defaults to "Folder") */
+    gallerySectionLabel: text("gallery_section_label"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

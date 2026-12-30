@@ -31,6 +31,10 @@ type ClientGalleryState = {
   allowFullResDownload: boolean;
   requiresDownloadPin: boolean;
   requiresEmailForFavorites: boolean;
+  sectionLabel?: {
+    singular: string;
+    plural: string;
+  };
   scenes: ClientScene[];
   photos: ClientPhoto[];
   favoriteLists: ClientFavoriteList[];
@@ -515,10 +519,11 @@ function initClientGallery(): void {
     allOpt.textContent = "Full Gallery (all visible photos)";
     dlScopeSelect.appendChild(allOpt);
 
+    const sectionSingular = state.sectionLabel?.singular?.trim() || "Folder";
     for (const scene of state.scenes ?? []) {
       const opt = document.createElement("option");
       opt.value = `scene:${scene.id}`;
-      opt.textContent = `Scene: ${scene.name}`;
+      opt.textContent = `${sectionSingular}: ${scene.name}`;
       dlScopeSelect.appendChild(opt);
     }
 

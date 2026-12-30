@@ -4,7 +4,10 @@ import { isDemoUserEmail } from "../../../lib/env";
 import { addMonths } from "../../../lib/galleries";
 import { resolveError } from "../../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
-import { resolveStudioName } from "../../../lib/studio";
+import {
+  resolveGallerySectionLabel,
+  resolveStudioName,
+} from "../../../lib/studio";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
@@ -12,6 +15,7 @@ if (auth.redirected) return auth.response;
 const { studio, user, env } = auth;
 const isDemo = isDemoUserEmail(user.email, env);
 const studioName = resolveStudioName(studio);
+const sectionLabel = resolveGallerySectionLabel(studio);
 const defaultExpiry = addMonths(new Date(), studio.defaultExpiryMonths)
   .toISOString()
   .slice(0, 10);
@@ -25,7 +29,7 @@ const error = resolveError(Astro.url.searchParams.get("error"));
     </a>
     <h1 class="page-title mt-2">New gallery</h1>
     <p class="page-lede">
-      Set up the basics and privacy level now. You'll upload photos and scenes on the next screen.
+      Set up the basics and privacy level now. You'll upload photos and {sectionLabel.pluralLower} on the next screen.
     </p>
 
     {

@@ -10,7 +10,7 @@ Designed to run standalone or pair seamlessly with [photographer-crm](https://gi
 
 ### 1. Three-Tier Access Model (Zero Guest Friction)
 
-- **Admin (Photographer):** Full Neon Auth login (`ALLOW_SIGNUP=false` single-owner mode by default). Manages galleries, scenes, uploads, studio branding, visitors, Favorites, archival lifecycle, blog stories, and CRM delivery.
+- **Admin (Photographer):** Full Neon Auth login (`ALLOW_SIGNUP=false` single-owner mode by default). Manages galleries, folders (customizable grouping label in Settings), uploads, studio branding, visitors, Favorites, archival lifecycle, blog stories, and CRM delivery.
 - **Client (Couple / Primary Subject):** Receives a private **Client Link** (`/g/<slug>/client/<token>`), which sets an `HttpOnly`, HMAC-signed session cookie and immediately redirects to the clean `/g/<slug>` URL so sharing their browser address bar never leaks Client privileges. Clients can hide/unhide individual photos from guests, download full-resolution files without a guest PIN, and curate named Favorites lists.
 - **Guests (Friends, Family, Vendors):** Never forced to create accounts or remember passwords. Depending on the gallery's privacy level, guests enter their email (and optional shared password) to browse, heart Favorites, and download permitted sizes.
 
@@ -27,7 +27,7 @@ All client photos live in a **private Cloudflare R2 bucket** (no public bucket U
 ### 3. Instant Streaming ZIP Downloads
 
 - Images are resized client-side (browser uploader) or locally (CLI uploader) into three variants at upload time: `thumb.webp` (~600px), `web.jpg` (~2048px), and `full.jpg` (original), storing exact byte sizes and IEEE 802.3 CRC-32 checksums in Postgres.
-- Full-gallery, single-scene, and Favorites ZIP downloads stream directly from R2 in Store mode (zero compression CPU, zero memory buffering) with an exact `Content-Length` header for real browser progress bars and automatic multi-part splitting for large weddings.
+- Full-gallery, single-folder, and Favorites ZIP downloads stream directly from R2 in Store mode (zero compression CPU, zero memory buffering) with an exact `Content-Length` header for real browser progress bars and automatic multi-part splitting for large weddings.
 
 ### 4. 1-Year Archival Lifecycle & Automated R2 Infrequent Access
 
@@ -187,7 +187,7 @@ npm run seed:demo
 `npm run seed:demo` is **idempotent** and includes built-in production safety guards (refuses to run without `--demo`, refuses `NEON_BRANCH=production|main`, and refuses if `DATABASE_URL` or R2 bucket matches `.env.local`). It seeds:
 - **Studio branding** (`Cedar & Light Photography`)
 - **3 live galleries** covering all 3 privacy modes with real generated `thumb.webp`, `web.jpg`, and `full.jpg` images + valid CRC-32s uploaded to the demo R2 bucket (via R2 S3 SigV4 if configured, or automatic `wrangler r2 object put` fallback):
-  - **Standard wedding gallery:** `/g/demo-payette-lake-wedding` (4 scenes, visitors, and a sample `Album Selects` Favorites list)
+  - **Standard wedding gallery:** `/g/demo-payette-lake-wedding` (4 folders, visitors, and a sample `Album Selects` Favorites list)
   - **Password-protected family gallery:** `/g/demo-boise-foothills-family` (password: `cedar2026`, Download PIN: `4821`)
   - **Private client-only gallery (dark theme):** `/g/demo-elena-private-studio`
 - **2 published Blog Stories** using demo gallery photos so `/app/stories`, `/blog-media/`, MDX/HTML/ZIP export, and `/api/public/stories` work immediately.
@@ -204,7 +204,7 @@ For 500+ photo weddings or migrating existing Lightroom exports directly from di
 # Install sharp once as a dev dependency (not bundled into the Worker)
 npm i -D sharp
 
-# Upload a folder (subfolders become Scenes automatically; existing filenames are skipped)
+# Upload a directory (subfolders become gallery folders automatically; existing filenames are skipped)
 node --import ./scripts/ts-loader.mjs scripts/upload-gallery.mjs \
   --gallery hannah-and-devon \
   --dir "/path/to/2026-Wedding-Export" \

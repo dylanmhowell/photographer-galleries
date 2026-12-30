@@ -10,7 +10,12 @@ import {
 import { isDemoUserEmail } from "../../lib/env";
 import { resolveError, resolveNotice } from "../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../lib/request";
-import { resolveStudioName } from "../../lib/studio";
+import {
+  DEFAULT_GALLERY_SECTION_LABEL,
+  GALLERY_SECTION_LABEL_SUGGESTIONS,
+  resolveGallerySectionLabel,
+  resolveStudioName,
+} from "../../lib/studio";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
@@ -18,6 +23,7 @@ if (auth.redirected) return auth.response;
 const { studio, user, env } = auth;
 const isDemo = isDemoUserEmail(user.email, env);
 const studioName = resolveStudioName(studio);
+const sectionLabel = resolveGallerySectionLabel(studio);
 const brand = resolveBrand(studio);
 const brandFontsUrl = googleFontsHref(brand);
 const brandVars = brandCssVariables(brand);
@@ -213,6 +219,27 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
               ))}
             </select>
           </div>
+        </div>
+
+        <div class="field">
+          <label for="gallerySectionLabel">Gallery grouping label (singular)</label>
+          <input
+            id="gallerySectionLabel"
+            name="gallerySectionLabel"
+            type="text"
+            maxlength="32"
+            list="gallery-section-label-suggestions"
+            value={studio.gallerySectionLabel ?? ""}
+            placeholder={DEFAULT_GALLERY_SECTION_LABEL}
+          />
+          <datalist id="gallery-section-label-suggestions">
+            {GALLERY_SECTION_LABEL_SUGGESTIONS.map((suggestion) => (
+              <option value={suggestion} />
+            ))}
+          </datalist>
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Customize the word used for photo groups inside galleries (e.g. Folder, Set, Section, Chapter, Collection). Leave blank for "{DEFAULT_GALLERY_SECTION_LABEL}". Currently displayed as <strong>{sectionLabel.singular}</strong> / <strong>{sectionLabel.plural}</strong>.
+          </p>
         </div>
       </section>
 

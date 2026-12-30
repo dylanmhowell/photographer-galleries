@@ -562,7 +562,7 @@ test("generateStandaloneHtml outputs zero-JS WordPress/Showit/Squarespace HTML w
   assert.equal(renderSimpleMarkdownToHtml("Line 1\nLine 2"), "<p>Line 1<br />\nLine 2</p>");
 });
 
-test("autoBuildStoryRows builds Pic-Time-style Single, Organized, Editorial, and Full layouts in order with zero captions", () => {
+test("autoBuildStoryRows builds Single, Organized, Editorial, and Full layouts in order with zero captions", () => {
   const land = (id: string): AutoLayoutPhotoInput => ({ id, width: 3000, height: 2000 });
   const port = (id: string): AutoLayoutPhotoInput => ({ id, width: 2000, height: 3000 });
 

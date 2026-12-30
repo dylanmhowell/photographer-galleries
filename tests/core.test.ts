@@ -20,9 +20,13 @@ import {
   sanitizePublicHttpsUrl,
   verifySecret,
 } from "../src/lib/security";
+import { resolveNotice } from "../src/lib/notices";
 import {
+  normalizeGallerySectionLabel,
   normalizeInstagramHandle,
   normalizeWebsiteUrl,
+  pluralizeSectionLabel,
+  resolveGallerySectionLabel,
 } from "../src/lib/studio";
 
 test("brand helpers normalize hex colors and resolve defaults", () => {
@@ -193,4 +197,41 @@ test("push-secrets strips DATABASE_URL_UNPOOLED before uploading to Cloudflare",
   assert.equal(workerName, "my-galleries");
   assert.doesNotMatch(input, /DATABASE_URL_UNPOOLED/);
   assert.match(input, /DATABASE_URL=postgres:\/\/pooled/);
+});
+
+test("gallery section label defaults to Folder and pluralizes custom labels cleanly", () => {
+  assert.equal(normalizeGallerySectionLabel(""), null);
+  assert.equal(normalizeGallerySectionLabel("  Folder  "), null);
+  assert.equal(normalizeGallerySectionLabel("  Chapter  "), "Chapter");
+
+  const defaultLabel = resolveGallerySectionLabel({ gallerySectionLabel: null });
+  assert.deepEqual(defaultLabel, {
+    singular: "Folder",
+    plural: "Folders",
+    singularLower: "folder",
+    pluralLower: "folders",
+  });
+
+  assert.deepEqual(
+    resolveGallerySectionLabel({ gallerySectionLabel: "category" }),
+    {
+      singular: "Category",
+      plural: "Categories",
+      singularLower: "category",
+      pluralLower: "categories",
+    },
+  );
+  assert.equal(pluralizeSectionLabel("Set"), "Sets");
+  assert.equal(pluralizeSectionLabel("Batch"), "Batches");
+  assert.equal(pluralizeSectionLabel("Series"), "Series");
+
+  assert.equal(resolveNotice("scene_added"), "Folder added.");
+  assert.equal(
+    resolveNotice("scene_added", resolveGallerySectionLabel({ gallerySectionLabel: "Chapter" })),
+    "Chapter added.",
+  );
+  assert.equal(
+    resolveNotice("photos_moved", resolveGallerySectionLabel({ gallerySectionLabel: "Set" })),
+    "Selected photos moved to set.",
+  );
 });

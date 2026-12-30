@@ -23,7 +23,10 @@ import {
   verifyClientPreAuthToken,
 } from "../../lib/gallery-access";
 import { getAppContext } from "../../lib/request";
-import { resolveStudioName } from "../../lib/studio";
+import {
+  resolveGallerySectionLabel,
+  resolveStudioName,
+} from "../../lib/studio";
 
 const slug = Astro.params.slug?.trim();
 if (!slug) {
@@ -49,6 +52,7 @@ if (gallery.status === "draft" && !viewer.isAdmin) {
 
 const studio = gallery.studio;
 const studioName = resolveStudioName(studio);
+const sectionLabel = resolveGallerySectionLabel(studio);
 const brand = resolveBrand(studio);
 
 const formattedEventDate = gallery.eventDate
@@ -300,6 +304,10 @@ const clientStateJson =
         allowFullResDownload,
         requiresDownloadPin,
         requiresEmailForFavorites: !hasVisitorEmailRecord,
+        sectionLabel: {
+          singular: sectionLabel.singular,
+          plural: sectionLabel.plural,
+        },
         scenes: galleryScenes,
         photos: clientPhotos,
         favoriteLists: favoriteListsData,

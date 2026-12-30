@@ -6,13 +6,17 @@ import AppLayout from "../../layouts/AppLayout.astro";
 import { formatBytes } from "../../lib/galleries";
 import { resolveError, resolveNotice } from "../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../lib/request";
-import { resolveStudioName } from "../../lib/studio";
+import {
+  resolveGallerySectionLabel,
+  resolveStudioName,
+} from "../../lib/studio";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
 const { db, studio, bucket } = auth;
 const studioName = resolveStudioName(studio);
+const sectionLabel = resolveGallerySectionLabel(studio);
 
 const studioGalleries = await db
   .select({
@@ -140,7 +144,7 @@ function formatDate(value: Date | null) {
         <div class="panel mt-4 py-10 text-center">
           <p class="font-display text-lg font-semibold">No galleries yet</p>
           <p class="mx-auto mt-1 max-w-md text-sm text-[var(--color-ink-muted)]">
-            Create your first gallery and drop in a Lightroom export folder — subfolders become scenes automatically.
+            Create your first gallery and drop in a Lightroom export — subfolders become {sectionLabel.pluralLower} automatically.
           </p>
           <div class="mt-5 flex flex-wrap justify-center gap-3">
             <a href="/app/galleries/new" class="btn btn-primary">

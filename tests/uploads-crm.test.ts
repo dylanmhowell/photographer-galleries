@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  buildPhotoR2DeleteBatches,
+  bulkPhotoActionSchema,
+  deduplicateIds,
+} from "../src/lib/bulk-photos";
 import { crc32Hex } from "../src/lib/crc32";
 import {
   buildCrmWebhookPayload,
@@ -172,4 +177,41 @@ test("folder-to-scene normalization and byte formatting behave cleanly", () => {
   assert.equal(formatBytes(1536), "2 KB");
   assert.equal(formatBytes(5 * 1024 * 1024), "5.0 MB");
   assert.equal(formatBytes(2.5 * 1024 * 1024 * 1024), "2.5 GB");
+});
+
+test("bulk photo action schema, ID deduplication, and R2 delete batching enforce limits", () => {
+  assert.deepEqual(deduplicateIds(["p1", " p2 ", "p1", "", "p3"]), ["p1", "p2", "p3"]);
+
+  const move = bulkPhotoActionSchema.safeParse({
+    action: "move_scene",
+    photoIds: ["p1", "p2"],
+    sceneId: "scn_1",
+  });
+  assert.equal(move.success, true);
+
+  const fav = bulkPhotoActionSchema.safeParse({
+    action: "favorite",
+    photoIds: ["p1"],
+    listId: null,
+  });
+  assert.equal(fav.success, true);
+
+  const empty = bulkPhotoActionSchema.safeParse({
+    action: "delete",
+    photoIds: [],
+  });
+  assert.equal(empty.success, false);
+
+  const batches = buildPhotoR2DeleteBatches(
+    ["studios/s/galleries/g/p1", "studios/s/galleries/g/p2", "studios/s/galleries/g/p3"],
+    4,
+  );
+  assert.equal(batches.length, 3);
+  assert.deepEqual(batches[0], [
+    "studios/s/galleries/g/p1/thumb.webp",
+    "studios/s/galleries/g/p1/web.jpg",
+    "studios/s/galleries/g/p1/full.jpg",
+    "studios/s/galleries/g/p2/thumb.webp",
+  ]);
+  assert.equal(batches.flat().length, 9);
 });
