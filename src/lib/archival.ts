@@ -1,16 +1,22 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db";
-import { galleries, photos, type Gallery } from "../db/schema";
+import { galleries, galleryVisitors, photos, type Gallery } from "../db/schema";
+import { sendGalleryExpiryReminderEmail } from "./email";
 import type { AppEnv } from "./env";
 import { addMonths } from "./galleries";
-import { isSyntheticVisitorEmail, normalizeEmail } from "./gallery-access";
+import {
+  formatCentsAsAnnualPrice,
+  isSyntheticVisitorEmail,
+  normalizeEmail,
+} from "./gallery-access";
 import {
   transitionGalleryR2StorageClass,
   type DbStorageClass,
   type R2StorageTransitionResult,
 } from "./r2";
 import { timingSafeEqual } from "./security";
+import { resolveStudioName } from "./studio";
 
 export const REMINDER_30_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 export const REMINDER_7_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -316,5 +322,174 @@ export async function restoreAndExtendGallery(
     storageClass: nextStorageClass,
     expiresAt: nextExpiresAt,
     r2,
+  };
+}
+
+export type DailyArchivalCronSummary = {
+  ranAt: string;
+  checkedGalleries: number;
+  reminders30d: { galleries: number; emailsSent: number; emailsFailed: number };
+  reminders7d: { galleries: number; emailsSent: number; emailsFailed: number };
+  archived: Array<{
+    galleryId: string;
+    slug: string;
+    storageClass: string;
+    r2Configured: boolean;
+    r2Succeeded: number;
+    r2Failed: number;
+    r2Skipped: number;
+  }>;
+};
+
+/**
+ * Shared daily archival lifecycle runner invoked by both:
+ * - Cloudflare Workers native `scheduled()` Cron Trigger (`src/worker.ts`)
+ * - External HTTP cron via `POST /api/cron/daily` (`Authorization: Bearer <CRON_SECRET>`)
+ *
+ * 1. Sends idempotent 30-day and 7-day expiration reminder emails.
+ * 2. Transitions expired active galleries (`expiresAt <= now`) to `archived`
+ *    and moves their R2 objects to `STANDARD_IA` when R2 S3 credentials are configured.
+ */
+export async function runDailyArchivalCron(
+  db: Db,
+  env: Pick<
+    AppEnv,
+    | "APP_URL"
+    | "RESEND_API_KEY"
+    | "EMAIL_FROM"
+    | "EMAIL_REPLY_TO"
+    | "R2_ACCOUNT_ID"
+    | "R2_ACCESS_KEY_ID"
+    | "R2_SECRET_ACCESS_KEY"
+    | "R2_BUCKET_NAME"
+  >,
+  options?: { now?: Date; fetchImpl?: typeof fetch },
+): Promise<DailyArchivalCronSummary> {
+  const now = options?.now ?? new Date();
+  const windowCutoff = new Date(now.getTime() + REMINDER_30_DAYS_MS);
+
+  const candidates = await db.query.galleries.findMany({
+    where: and(
+      eq(galleries.status, "active"),
+      isNotNull(galleries.expiresAt),
+      lte(galleries.expiresAt, windowCutoff),
+    ),
+    with: {
+      studio: true,
+    },
+  });
+
+  const reminders30d = { galleries: 0, emailsSent: 0, emailsFailed: 0 };
+  const reminders7d = { galleries: 0, emailsSent: 0, emailsFailed: 0 };
+  const archived: DailyArchivalCronSummary["archived"] = [];
+
+  for (const gallery of candidates) {
+    const decision = evaluateGalleryLifecycle(gallery, now);
+    if (decision.action === "none") continue;
+
+    if (decision.action === "archive") {
+      const result = await archiveGalleryNow(db, env, gallery, {
+        now,
+        fetchImpl: options?.fetchImpl,
+      });
+      archived.push({
+        galleryId: result.galleryId,
+        slug: result.slug,
+        storageClass: result.storageClass,
+        r2Configured: result.r2.configured,
+        r2Succeeded: result.r2.succeeded,
+        r2Failed: result.r2.failed,
+        r2Skipped: result.r2.skipped,
+      });
+      continue;
+    }
+
+    const daysRemaining: 30 | 7 = decision.action === "remind_7d" ? 7 : 30;
+    const stats = daysRemaining === 7 ? reminders7d : reminders30d;
+
+    const visitors = await db
+      .select({
+        email: galleryVisitors.email,
+        name: galleryVisitors.name,
+        notifyOnExpiry: galleryVisitors.notifyOnExpiry,
+      })
+      .from(galleryVisitors)
+      .where(
+        and(
+          eq(galleryVisitors.galleryId, gallery.id),
+          eq(galleryVisitors.notifyOnExpiry, true),
+        ),
+      );
+
+    const recipients = collectExpiryReminderRecipients({
+      clientEmail: gallery.clientEmail,
+      clientName: gallery.clientName,
+      visitors,
+    });
+
+    const studioName = resolveStudioName(gallery.studio);
+    const renewalPriceLabel = formatCentsAsAnnualPrice(
+      gallery.studio.archiveRenewalPriceCents,
+    );
+    const galleryUrl = new URL(
+      `/g/${encodeURIComponent(gallery.slug)}`,
+      env.APP_URL,
+    ).toString();
+
+    let sentForGallery = 0;
+    let failedForGallery = 0;
+
+    for (const recipient of recipients) {
+      const delivery = await sendGalleryExpiryReminderEmail({
+        env,
+        to: recipient.email,
+        recipientName: recipient.name,
+        daysRemaining,
+        galleryTitle: gallery.title,
+        galleryUrl,
+        expiresAt: gallery.expiresAt!,
+        studioName,
+        studioContactEmail: gallery.studio.contactEmail,
+        renewalPriceLabel,
+      });
+      if (delivery.delivered) {
+        sentForGallery += 1;
+      } else {
+        failedForGallery += 1;
+      }
+    }
+
+    // Stamp reminder timestamp only when there were no recipients or at least one delivery succeeded,
+    // so transient Resend errors retry cleanly on the next run.
+    if (recipients.length === 0 || sentForGallery > 0) {
+      await db
+        .update(galleries)
+        .set(
+          daysRemaining === 7
+            ? {
+                expiryReminder7SentAt: now,
+                expiryReminder30SentAt: gallery.expiryReminder30SentAt ?? now,
+                updatedAt: now,
+              }
+            : {
+                expiryReminder30SentAt: now,
+                updatedAt: now,
+              },
+        )
+        .where(eq(galleries.id, gallery.id));
+
+      stats.galleries += 1;
+    }
+
+    stats.emailsSent += sentForGallery;
+    stats.emailsFailed += failedForGallery;
+  }
+
+  return {
+    ranAt: now.toISOString(),
+    checkedGalleries: candidates.length,
+    reminders30d,
+    reminders7d,
+    archived,
   };
 }

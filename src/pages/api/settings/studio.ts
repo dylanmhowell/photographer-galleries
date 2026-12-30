@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { studios } from "../../../db/schema";
 import { BODY_FONTS, HEADING_FONTS, normalizeHexColor } from "../../../lib/brand";
+import { isDemoUserEmail } from "../../../lib/env";
 import { requirePhotographer } from "../../../lib/request";
 import {
   encryptAtRest,
@@ -50,6 +51,9 @@ export const POST: APIRoute = async (context) => {
   const { user, studio, db, env } = await requirePhotographer(context);
   if (!user || !studio) {
     return context.redirect("/login");
+  }
+  if (isDemoUserEmail(user.email, env)) {
+    return context.redirect("/app/settings?error=demo_readonly");
   }
 
   const form = await context.request.formData();

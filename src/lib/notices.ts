@@ -18,7 +18,7 @@ const ERRORS: Record<string, string> = {
   invalid_gallery: "Please check the gallery fields and try again.",
   gallery_not_found: "Gallery not found.",
   demo_readonly:
-    "Demo mode is read-only for uploads, deletions, and external CRM webhooks.",
+    "Demo mode is read-only for studio edits, uploads, deletions, and external CRM webhooks.",
   crm_not_configured:
     "Configure your photographer-crm webhook URL and secret in Studio & Branding first.",
   crm_missing_match:

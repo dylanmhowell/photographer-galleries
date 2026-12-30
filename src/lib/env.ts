@@ -14,7 +14,7 @@ export type AppEnv = AppBrandEnv & {
   DEMO_EMAIL?: string;
   DEMO_PASSWORD?: string;
   DEMO_STUDIO_NAME?: string;
-  /** Optional R2 S3-compatible credentials for direct presigned browser/CLI uploads (PR 2). */
+  /** Optional R2 S3-compatible credentials for direct presigned browser/CLI uploads & storage-class transitions. */
   R2_ACCOUNT_ID?: string;
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
