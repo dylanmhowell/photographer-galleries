@@ -72,13 +72,24 @@ function mergeEnvSources(
 ): Record<string, string | undefined> {
   // On Cloudflare Workers, `cloudflare:workers` env holds authoritative runtime secrets
   // and bindings — never let build-time `.env.local` leak into `--mode demo` builds.
-  if (
+  // In local `astro dev`, `cloudflare:workers` only exposes declared bindings unless
+  // secrets are bound, so fall through to Vite/Node `.env*` when `DATABASE_URL` isn't
+  // present on `runtimeEnv`.
+  const hasRuntimeSecrets = Boolean(
     runtimeEnv &&
-    ("ASSETS" in runtimeEnv ||
-      "SESSION" in runtimeEnv ||
-      "GALLERIES_BUCKET" in runtimeEnv ||
-      ("DATABASE_URL" in runtimeEnv && "APP_URL" in runtimeEnv))
-  ) {
+      typeof runtimeEnv.DATABASE_URL === "string" &&
+      runtimeEnv.DATABASE_URL.length > 0,
+  );
+  const isViteDev = Boolean(
+    (import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV,
+  );
+  const hasWorkerBindings = Boolean(
+    runtimeEnv &&
+      ("ASSETS" in runtimeEnv ||
+        "SESSION" in runtimeEnv ||
+        "GALLERIES_BUCKET" in runtimeEnv),
+  );
+  if (runtimeEnv && (hasRuntimeSecrets || (!isViteDev && hasWorkerBindings))) {
     return { ...runtimeEnv } as Record<string, string | undefined>;
   }
   return {

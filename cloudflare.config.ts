@@ -36,6 +36,9 @@ export default defineConfig(({ mode }) => {
   const r2BucketName = isDemo
     ? process.env.CF_DEMO_R2_BUCKET || "photographer-galleries-demo"
     : process.env.CF_R2_BUCKET || "photographer-galleries";
+  const remoteR2 =
+    process.env.CF_REMOTE_R2?.trim().toLowerCase() === "true" ||
+    process.env.CF_REMOTE_R2?.trim() === "1";
   const cronSchedule = resolveCronSchedule(process.env.CF_CRON_SCHEDULE, isDemo);
 
   return {
@@ -51,7 +54,10 @@ export default defineConfig(({ mode }) => {
       env: {
         ASSETS: bindings.assets(),
         SESSION: sessionKvId ? bindings.kv({ id: sessionKvId }) : bindings.kv(),
-        GALLERIES_BUCKET: bindings.r2({ name: r2BucketName }),
+        GALLERIES_BUCKET: bindings.r2({
+          name: r2BucketName,
+          ...(remoteR2 ? { dev: { remote: true } } : {}),
+        }),
       },
       observability: {
         enabled: true,
