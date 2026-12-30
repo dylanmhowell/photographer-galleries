@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildSecretsUpload } from "../scripts/push-secrets.mjs";
+import { resolveAppBrand } from "../src/lib/app-brand";
+import {
+  brandCssVariables,
+  normalizeHexColor,
+  resolveBrand,
+} from "../src/lib/brand";
+import {
+  canAccessGalleryMedia,
+  createGallerySessionToken,
+  gallerySessionCookieName,
+  verifyGallerySessionToken,
+} from "../src/lib/gallery-session";
+import {
+  decryptAtRest,
+  encryptAtRest,
+  hashSecret,
+  sanitizePublicHttpsUrl,
+  verifySecret,
+} from "../src/lib/security";
+import {
+  normalizeInstagramHandle,
+  normalizeWebsiteUrl,
+} from "../src/lib/studio";
+
+test("brand helpers normalize hex colors and resolve defaults", () => {
+  assert.equal(normalizeHexColor("#ABC"), "#aabbcc");
+  assert.equal(normalizeHexColor("not-a-color"), null);
+
+  const brand = resolveBrand({
+    brandLogoUrl: "https://cdn.example.com/logo.svg",
+    brandAccentColor: "#123456",
+    brandBackgroundColor: "#fff",
+    brandHeadingFont: "playfair",
+    brandBodyFont: "dm-sans",
+  });
+  assert.equal(brand.accentColor, "#123456");
+  assert.equal(brand.backgroundColor, "#ffffff");
+  assert.equal(brand.headingFont.id, "playfair");
+  assert.equal(brand.bodyFont.id, "dm-sans");
+  assert.match(brandCssVariables(brand), /--color-accent: #123456/);
+});
+
+test("app brand resolves defaults and blocks unsafe URLs", () => {
+  const brand = resolveAppBrand({
+    APP_NAME: "Cedar Galleries",
+    APP_LOGO_URL: "javascript:alert(1)",
+    APP_FAVICON_URL: "/favicon.svg",
+  });
+  assert.equal(brand.name, "Cedar Galleries");
+  assert.equal(brand.logoUrl, null);
+  assert.equal(brand.faviconType, "image/svg+xml");
+});
+
+test("PBKDF2 password/PIN hashing verifies valid secrets and rejects mismatches", async () => {
+  const hash = await hashSecret("boudoir-secret-42");
+  assert.ok(hash.startsWith("pbkdf2:100000:"));
+  assert.equal(await verifySecret("boudoir-secret-42", hash), true);
+  assert.equal(await verifySecret("wrong-password", hash), false);
+  assert.equal(await verifySecret("boudoir-secret-42", "invalid-format"), false);
+});
+
+test("AES-256-GCM encryption at rest round-trips secrets safely", async () => {
+  const key = "0123456789abcdef0123456789abcdef";
+  const ciphertext = await encryptAtRest("whsec_super_secret_crm_token", key);
+  assert.ok(ciphertext.startsWith("v1:"));
+  assert.equal(await decryptAtRest(ciphertext, key), "whsec_super_secret_crm_token");
+  assert.equal(
+    await decryptAtRest(ciphertext, "different_key_0123456789abcdefgh"),
+    null,
+  );
+});
+
+test("signed gallery session tokens enforce gallery binding, integrity, and expiry", async () => {
+  const secret = "test-gallery-session-secret-with-32-plus-chars";
+  const token = await createGallerySessionToken(
+    { gid: "gal_123", role: "client", email: "couple@example.com" },
+    secret,
+    300,
+  );
+
+  const verified = await verifyGallerySessionToken(token, "gal_123", secret);
+  assert.equal(verified?.role, "client");
+  assert.equal(verified?.email, "couple@example.com");
+
+  // Token minted for gal_123 must NOT work on gal_other
+  assert.equal(await verifyGallerySessionToken(token, "gal_other", secret), null);
+
+  // Tampered token must fail
+  assert.equal(await verifyGallerySessionToken(`${token}x`, "gal_123", secret), null);
+
+  // Expired token must fail
+  const expired = await createGallerySessionToken(
+    { gid: "gal_123", role: "guest" },
+    secret,
+    -5,
+  );
+  assert.equal(await verifyGallerySessionToken(expired, "gal_123", secret), null);
+  assert.equal(gallerySessionCookieName("gal_123"), "pg_gs_gal_123");
+});
+
+test("3-tier privacy matrix enforces Standard, Password, and Private/Boudoir rules", () => {
+  const guestSession = { gid: "g1", role: "guest" as const, exp: 9999999999 };
+  const clientSession = { gid: "g1", role: "client" as const, exp: 9999999999 };
+
+  // Private / Boudoir: only Admin or verified Client session
+  assert.equal(
+    canAccessGalleryMedia({
+      isAdmin: false,
+      galleryStatus: "active",
+      privacyMode: "private",
+      requireGuestEmail: false,
+      session: null,
+    }),
+    false,
+  );
+  assert.equal(
+    canAccessGalleryMedia({
+      isAdmin: false,
+      galleryStatus: "active",
+      privacyMode: "private",
+      requireGuestEmail: false,
+      session: guestSession,
+    }),
+    false,
+  );
+  assert.equal(
+    canAccessGalleryMedia({
+      isAdmin: false,
+      galleryStatus: "active",
+      privacyMode: "private",
+      requireGuestEmail: false,
+      session: clientSession,
+    }),
+    true,
+  );
+
+  // Archived galleries block clients/guests but still allow Admin preview
+  assert.equal(
+    canAccessGalleryMedia({
+      isAdmin: false,
+      galleryStatus: "archived",
+      privacyMode: "standard",
+      requireGuestEmail: false,
+      session: clientSession,
+    }),
+    false,
+  );
+  assert.equal(
+    canAccessGalleryMedia({
+      isAdmin: true,
+      galleryStatus: "archived",
+      privacyMode: "private",
+      requireGuestEmail: true,
+      session: null,
+    }),
+    true,
+  );
+
+  // Standard with email gate off allows direct link viewing
+  assert.equal(
+    canAccessGalleryMedia({
+      isAdmin: false,
+      galleryStatus: "active",
+      privacyMode: "standard",
+      requireGuestEmail: false,
+      session: null,
+    }),
+    true,
+  );
+});
+
+test("URL and studio contact normalizers reject SSRF/private hosts", () => {
+  assert.equal(sanitizePublicHttpsUrl("http://example.com"), null);
+  assert.equal(sanitizePublicHttpsUrl("https://127.0.0.1/secret"), null);
+  assert.equal(
+    normalizeWebsiteUrl("dylanmhowell.com"),
+    "https://dylanmhowell.com/",
+  );
+  assert.equal(
+    normalizeInstagramHandle("https://instagram.com/dylanmhowell/"),
+    "@dylanmhowell",
+  );
+});
+
+test("push-secrets strips DATABASE_URL_UNPOOLED before uploading to Cloudflare", () => {
+  const { workerName, input } = buildSecretsUpload(
+    "CF_WORKER_NAME=my-galleries\nDATABASE_URL=postgres://pooled\nDATABASE_URL_UNPOOLED=postgres://owner\n",
+    { env: {} },
+  );
+  assert.equal(workerName, "my-galleries");
+  assert.doesNotMatch(input, /DATABASE_URL_UNPOOLED/);
+  assert.match(input, /DATABASE_URL=postgres:\/\/pooled/);
+});

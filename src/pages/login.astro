@@ -1,0 +1,132 @@
+---
+import PublicLayout from "../layouts/PublicLayout.astro";
+import { isDemoLoginEnabled } from "../lib/env";
+import { resolveError, resolveNotice } from "../lib/notices";
+import { getAppBrand } from "../lib/request";
+import { isSignupOpen } from "../lib/studio";
+
+const appBrand = await getAppBrand();
+
+let configError = false;
+let signupOpen = false;
+let demoEnabled = false;
+
+try {
+  const { requirePhotographer } = await import("../lib/request");
+  const { user, studio, db, env } = await requirePhotographer(Astro);
+  if (user && studio) {
+    return Astro.redirect("/app");
+  }
+  signupOpen = await isSignupOpen(db, env);
+  demoEnabled = isDemoLoginEnabled(env);
+} catch (error) {
+  console.error("Login page configuration check failed", error);
+  configError = true;
+}
+
+const error = resolveError(Astro.url.searchParams.get("error"));
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+---
+
+<PublicLayout title={`Sign in · ${appBrand.name}`}>
+  <div class="panel">
+    {
+      appBrand.logoUrl && (
+        <img
+          src={appBrand.logoUrl}
+          alt=""
+          class="mb-3 h-12 w-auto max-w-[12rem] object-contain"
+        />
+      )
+    }
+    <p class="font-display text-3xl font-semibold tracking-tight">{appBrand.name}</p>
+    <p class="mt-2 text-[var(--color-ink-muted)]">
+      Sign in to manage client galleries, downloads, branding, and blog stories.
+    </p>
+
+    {
+      configError && (
+        <p class="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          App configuration is incomplete. Check server environment variables and Neon database setup.
+        </p>
+      )
+    }
+
+    {
+      notice && (
+        <p class="mt-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900" role="status">
+          {notice}
+        </p>
+      )
+    }
+
+    {
+      error && (
+        <p class="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+          {error}
+        </p>
+      )
+    }
+
+    {
+      demoEnabled && !configError && (
+        <div class="mt-6 rounded-xl border border-teal-700/20 bg-teal-50/70 p-4">
+          <p class="text-sm font-semibold text-teal-950">Try the live demo</p>
+          <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+            Explore a sample studio workspace with wedding and private gallery presets — no account required.
+          </p>
+          <form class="mt-3" method="POST" action="/api/auth/demo-login">
+            <button class="btn btn-primary w-full" type="submit">
+              Open demo studio
+            </button>
+          </form>
+        </div>
+      )
+    }
+
+    {
+      demoEnabled && !configError && (
+        <div class="mt-6 flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+          <span class="h-px flex-1 bg-[var(--color-line)]" />
+          <span>or studio owner sign in</span>
+          <span class="h-px flex-1 bg-[var(--color-line)]" />
+        </div>
+      )
+    }
+
+    <form class="mt-6 grid gap-4" method="POST" action="/api/auth/sign-in">
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required autocomplete="email" />
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          required
+          autocomplete="current-password"
+        />
+      </div>
+      <button
+        class:list={["btn", demoEnabled && !configError ? "btn-secondary" : "btn-primary"]}
+        type="submit"
+        disabled={configError}
+      >
+        Sign in
+      </button>
+    </form>
+
+    {
+      signupOpen && (
+        <p class="mt-5 text-sm text-[var(--color-ink-muted)]">
+          First-time setup?
+          <a class="font-semibold text-[var(--color-accent)] hover:underline" href="/signup">
+            Create studio owner account
+          </a>
+        </p>
+      )
+    }
+  </div>
+</PublicLayout>

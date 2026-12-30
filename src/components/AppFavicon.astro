@@ -1,0 +1,21 @@
+---
+import type { ResolvedAppBrand } from "../lib/app-brand";
+
+type Props = {
+  brand: ResolvedAppBrand;
+};
+
+const { brand } = Astro.props;
+---
+
+<link rel="icon" href={brand.faviconUrl} type={brand.faviconType ?? undefined} />
+{
+  brand.faviconIcoUrl && (
+    <link rel="alternate icon" href={brand.faviconIcoUrl} type="image/x-icon" />
+  )
+}
+{
+  brand.appleTouchIconUrl && (
+    <link rel="apple-touch-icon" href={brand.appleTouchIconUrl} />
+  )
+}

@@ -1,0 +1,156 @@
+---
+import { desc, eq, sql } from "drizzle-orm";
+import Icon from "../../components/Icon.astro";
+import { galleries, galleryVisitors, photos } from "../../db/schema";
+import AppLayout from "../../layouts/AppLayout.astro";
+import { requirePhotographerOrRedirect } from "../../lib/request";
+import { resolveStudioName } from "../../lib/studio";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, studio, bucket } = auth;
+const studioName = resolveStudioName(studio);
+
+const studioGalleries = await db
+  .select({
+    id: galleries.id,
+    slug: galleries.slug,
+    title: galleries.title,
+    subtitle: galleries.subtitle,
+    eventDate: galleries.eventDate,
+    status: galleries.status,
+    privacyMode: galleries.privacyMode,
+    storageClass: galleries.storageClass,
+    expiresAt: galleries.expiresAt,
+    photoCount: sql<number>`count(distinct ${photos.id})::int`,
+    totalBytes: sql<number>`coalesce(sum(${photos.fullBytes} + ${photos.webBytes} + ${photos.thumbBytes}), 0)::bigint`,
+    visitorCount: sql<number>`count(distinct ${galleryVisitors.id})::int`,
+  })
+  .from(galleries)
+  .leftJoin(photos, eq(photos.galleryId, galleries.id))
+  .leftJoin(galleryVisitors, eq(galleryVisitors.galleryId, galleries.id))
+  .where(eq(galleries.studioId, studio.id))
+  .groupBy(galleries.id)
+  .orderBy(desc(galleries.eventDate), desc(galleries.createdAt));
+
+const activeCount = studioGalleries.filter((g) => g.status === "active").length;
+const archivedCount = studioGalleries.filter((g) => g.status === "archived").length;
+const totalPhotos = studioGalleries.reduce((sum, g) => sum + Number(g.photoCount || 0), 0);
+const totalVisitors = studioGalleries.reduce(
+  (sum, g) => sum + Number(g.visitorCount || 0),
+  0,
+);
+
+function privacyLabel(mode: "standard" | "password" | "private") {
+  if (mode === "private") return "Private (Client only)";
+  if (mode === "password") return "Password";
+  return "Standard";
+}
+
+function statusPillClasses(status: "draft" | "active" | "archived") {
+  if (status === "active") return "bg-teal-100 text-teal-900";
+  if (status === "archived") return "bg-stone-200 text-stone-700";
+  return "bg-amber-100 text-amber-900";
+}
+
+function formatDate(value: Date | null) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(value);
+}
+---
+
+<AppLayout title="Galleries" studioName={studioName}>
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="page-title">Galleries</h1>
+      <p class="page-lede">
+        Private-by-default R2 client galleries with instant ZIP downloads and clean studio branding.
+      </p>
+    </div>
+    <a href="/app/settings" class="btn btn-secondary">
+      <Icon name="sliders" class="size-4" />
+      Studio &amp; Branding
+    </a>
+  </div>
+
+  <dl class="stat-strip mt-6">
+    <div>
+      <dt>Active galleries</dt>
+      <dd>{activeCount}</dd>
+      <p>{archivedCount} archived</p>
+    </div>
+    <div>
+      <dt>Stored photos</dt>
+      <dd>{totalPhotos.toLocaleString()}</dd>
+      <p>{bucket ? "R2 bucket connected" : "Local dev (bind R2 on deploy)"}</p>
+    </div>
+    <div>
+      <dt>Visitors</dt>
+      <dd>{totalVisitors.toLocaleString()}</dd>
+      <p>Clients &amp; guests</p>
+    </div>
+    <div>
+      <dt>CRM sync</dt>
+      <dd>{studio.crmWebhookUrl ? "Connected" : "Optional"}</dd>
+      <p>{studio.crmWebhookUrl ? "Auto-delivers to CRM" : "Configure in Settings"}</p>
+    </div>
+  </dl>
+
+  <section class="mt-8">
+    <div class="flex items-center justify-between gap-3">
+      <h2 class="font-display text-xl font-semibold">All galleries</h2>
+      <span class="text-xs font-medium text-[var(--color-ink-muted)]">
+        Upload &amp; gallery creation lands in PR 2
+      </span>
+    </div>
+
+    {
+      studioGalleries.length === 0 ? (
+        <div class="panel mt-4 py-10 text-center">
+          <p class="font-display text-lg font-semibold">No galleries yet</p>
+          <p class="mx-auto mt-1 max-w-md text-sm text-[var(--color-ink-muted)]">
+            Customize your studio fonts, colors, logo, and default privacy settings first — then upload your first wedding or portrait session.
+          </p>
+          <div class="mt-5 flex justify-center gap-3">
+            <a href="/app/settings" class="btn btn-primary">
+              Configure Studio Branding
+            </a>
+          </div>
+        </div>
+      ) : (
+        <div class="mt-4 grid gap-3">
+          {studioGalleries.map((gallery) => (
+            <div class="panel flex flex-wrap items-center justify-between gap-4">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="truncate font-display text-lg font-semibold">
+                    {gallery.title}
+                  </p>
+                  <span class:list={["status-pill", statusPillClasses(gallery.status)]}>
+                    {gallery.status}
+                  </span>
+                </div>
+                <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+                  /g/{gallery.slug} · {formatDate(gallery.eventDate)} ·{" "}
+                  {Number(gallery.photoCount || 0).toLocaleString()} photos ·{" "}
+                  {privacyLabel(gallery.privacyMode)}
+                </p>
+              </div>
+              <div class="text-right text-xs text-[var(--color-ink-muted)]">
+                <p>Expires: {formatDate(gallery.expiresAt)}</p>
+                <p class="mt-0.5 capitalize">
+                  Tier: {gallery.storageClass.replace("_", " ")}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )
+    }
+  </section>
+</AppLayout>
