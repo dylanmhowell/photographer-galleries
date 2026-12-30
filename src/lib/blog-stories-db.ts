@@ -25,6 +25,9 @@ export async function generateUniqueStorySlug(
 export type StudioPhotoRecord = BlogExportPhoto & {
   galleryId: string;
   studioId: string;
+  r2KeyPrefix: string;
+  webBytes: number;
+  webCrc32: string;
 };
 
 /**
@@ -55,6 +58,9 @@ export async function loadStudioPhotosByIds(
       height: photos.height,
       altText: photos.altText,
       hiddenByPhotographer: photos.hiddenByPhotographer,
+      r2KeyPrefix: photos.r2KeyPrefix,
+      webBytes: photos.webBytes,
+      webCrc32: photos.webCrc32,
     })
     .from(photos)
     .innerJoin(galleries, eq(photos.galleryId, galleries.id))

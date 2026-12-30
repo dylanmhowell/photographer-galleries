@@ -4,6 +4,24 @@ import { type BlogMediaVariant, ROW_LAYOUT_SLOT_COUNT } from "./blog-stories";
 export const BLOG_THUMB_MAX_EDGE = 600;
 export const BLOG_WEB_MAX_EDGE = 2048;
 
+export const BLOG_EXPORT_IMAGE_MODES = [
+  "hosted",
+  "custom-cdn",
+  "astro-local",
+] as const;
+
+export type BlogExportImageMode = (typeof BLOG_EXPORT_IMAGE_MODES)[number];
+
+export const DEFAULT_ASTRO_ASSET_PATH = "../../assets/blog/{slug}";
+
+export function isBlogExportImageMode(
+  value: string | null | undefined,
+): value is BlogExportImageMode {
+  return (
+    value === "hosted" || value === "custom-cdn" || value === "astro-local"
+  );
+}
+
 /**
  * Self-contained responsive CSS for `.pg-story-*` rows.
  * Safe to embed inline in a WordPress/Showit/Squarespace HTML block or drop
@@ -115,6 +133,109 @@ export type PublicBlogStoryDetail = PublicBlogStorySummary & {
 
 export function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, "");
+}
+
+/**
+ * Resolves a custom R2/CDN media base URL template for a story slug.
+ * - If `{slug}` is present in `template`, substitutes the encoded story slug.
+ * - Otherwise appends `/${encodeURIComponent(storySlug)}` automatically.
+ */
+export function resolveCustomMediaBaseUrl(
+  template: string | null | undefined,
+  storySlug: string,
+): string {
+  const cleaned = normalizeBaseUrl(template ?? "");
+  if (!cleaned) return "";
+  const encodedSlug = encodeURIComponent(storySlug);
+  if (cleaned.includes("{slug}")) {
+    return cleaned.replaceAll("{slug}", encodedSlug).replace(/\/+$/, "");
+  }
+  return `${cleaned}/${encodedSlug}`;
+}
+
+/**
+ * Resolves a relative Astro assets path template (e.g. `../../assets/blog/{slug}`)
+ * for local `<Image />` ES imports. Strips characters unsafe for ES import strings.
+ */
+export function resolveAstroAssetPath(
+  template: string | null | undefined,
+  storySlug: string,
+): string {
+  const raw = (template?.trim() || DEFAULT_ASTRO_ASSET_PATH)
+    .replaceAll("\\", "/")
+    .replace(/["'\r\n;`]/g, "");
+  const safeSlug = storySlug.replace(/[^a-z0-9-_]+/gi, "-").replace(/^-+|-+$/g, "") || "story";
+  const resolved = raw.includes("{slug}")
+    ? raw.replaceAll("{slug}", safeSlug)
+    : raw;
+  const trimmed = resolved.replace(/\/+$/, "");
+  return trimmed || `./images`;
+}
+
+function slugifyPhotoStem(filename: string, fallbackIndex: number): string {
+  const withoutExt = filename.replace(/\.[^/.]+$/, "");
+  const slug = withoutExt
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return slug || `photo-${fallbackIndex}`;
+}
+
+/**
+ * Assigns deterministic, story-ordered, URL-safe `.jpg` filenames for every
+ * unique visible photo referenced in a story (`coverPhotoId` first, then row
+ * blocks in reading order). Always ends in `.jpg` to match R2 `web.jpg`.
+ */
+export function assignBlogBundlePhotoFilenames(
+  story: Pick<BlogExportStory, "coverPhotoId" | "blocks">,
+  photosById: ReadonlyMap<string, BlogExportPhoto>,
+): Map<string, string> {
+  const orderedPhotos: BlogExportPhoto[] = [];
+  const seen = new Set<string>();
+
+  const pushIfVisible = (photoId: string | null | undefined) => {
+    const id = photoId?.trim();
+    if (!id || seen.has(id)) return;
+    const photo = photosById.get(id);
+    if (!photo || photo.hiddenByPhotographer) return;
+    seen.add(id);
+    orderedPhotos.push(photo);
+  };
+
+  pushIfVisible(story.coverPhotoId);
+  for (const block of story.blocks) {
+    if (block.type !== "row") continue;
+    const maxSlots = ROW_LAYOUT_SLOT_COUNT[block.layout];
+    let count = 0;
+    for (const photoId of block.photoIds) {
+      const photo = photosById.get(photoId);
+      if (!photo || photo.hiddenByPhotographer) continue;
+      pushIfVisible(photoId);
+      count += 1;
+      if (count >= maxSlots) break;
+    }
+  }
+
+  const padWidth = Math.max(2, String(orderedPhotos.length).length);
+  const usedLower = new Set<string>();
+  const map = new Map<string, string>();
+
+  orderedPhotos.forEach((photo, idx) => {
+    const prefix = String(idx + 1).padStart(padWidth, "0");
+    const stem = slugifyPhotoStem(photo.filename, idx + 1);
+    let candidate = `${prefix}-${stem}.jpg`;
+    let suffix = 2;
+    while (usedLower.has(candidate.toLowerCase())) {
+      candidate = `${prefix}-${stem}-${suffix}.jpg`;
+      suffix += 1;
+    }
+    usedLower.add(candidate.toLowerCase());
+    map.set(photo.id, candidate);
+  });
+
+  return map;
 }
 
 export function buildBlogMediaUrl(
@@ -350,7 +471,7 @@ function resolveSizesForLayout(
   }
 }
 
-function renderMdxImgTag(
+function renderHostedImgTag(
   photo: ResolvedBlogPhoto,
   sizes: string,
   eager = false,
@@ -363,19 +484,44 @@ function renderMdxImgTag(
   return `<img src="${escapeHtmlAttribute(photo.urls.web)}" srcset="${escapeHtmlAttribute(srcset)}" sizes="${escapeHtmlAttribute(sizes)}" width="${photo.width}" height="${photo.height}" alt="${escapeHtmlAttribute(photo.alt)}" loading="${eager ? "eager" : "lazy"}" decoding="async" />`;
 }
 
-function renderMdxPhotoCell(
+function renderExternalImgTag(
+  src: string,
+  photo: ResolvedBlogPhoto,
+  eager = false,
+): string {
+  return `<img src="${escapeHtmlAttribute(src)}" width="${photo.width}" height="${photo.height}" alt="${escapeHtmlAttribute(photo.alt)}" loading="${eager ? "eager" : "lazy"}" decoding="async" />`;
+}
+
+function renderAstroLocalImageTag(
+  importIdent: string,
+  photo: ResolvedBlogPhoto,
+  sizes: string,
+  eager = false,
+): string {
+  const targetWidths = [600, 1200, 2048].filter((w) => w < photo.width);
+  targetWidths.push(photo.width);
+  const widthsExpr = `[${[...new Set(targetWidths)].join(", ")}]`;
+
+  return `<Image src={${importIdent}} widths={${widthsExpr}} sizes="${escapeHtmlAttribute(sizes)}" alt="${escapeHtmlAttribute(photo.alt)}" loading="${eager ? "eager" : "lazy"}" decoding="async" />`;
+}
+
+type CellImgRenderer = (
   photo: ResolvedBlogPhoto,
   layout: BlogStoryRowLayout,
   slotIndex: number,
+  eager: boolean,
+) => string;
+
+function renderPhotoCell(
+  photo: ResolvedBlogPhoto,
+  layout: BlogStoryRowLayout,
+  slotIndex: number,
+  renderImg: CellImgRenderer,
   extraClass = "",
   eager = false,
 ): string {
   const cls = extraClass ? `pg-story-cell ${extraClass}` : "pg-story-cell";
-  const img = renderMdxImgTag(
-    photo,
-    resolveSizesForLayout(layout, slotIndex),
-    eager,
-  );
+  const img = renderImg(photo, layout, slotIndex, eager);
   return `<div class="${cls}" data-aspect-ratio="${photo.aspectRatio}" style="--pg-ar: ${photo.aspectRatio};">${img}</div>`;
 }
 
@@ -488,6 +634,7 @@ export function buildPublicStoryDetail(opts: {
 function renderPhotoRowFigure(
   block: Extract<ResolvedBlogStoryBlock, { type: "row" }>,
   mode: "mdx" | "html",
+  renderImg: CellImgRenderer,
 ): string {
   const lines: string[] = [
     `<figure class="pg-story-row pg-layout-${block.layout}" data-layout="${block.layout}">`,
@@ -496,12 +643,12 @@ function renderPhotoRowFigure(
   if (block.layout === "1-left-2-right" && block.photos.length >= 2) {
     lines.push('  <div class="pg-story-grid pg-story-collage-1-2">');
     lines.push(
-      `    ${renderMdxPhotoCell(block.photos[0]!, block.layout, 0, "pg-story-primary")}`,
+      `    ${renderPhotoCell(block.photos[0]!, block.layout, 0, renderImg, "pg-story-primary")}`,
     );
     lines.push('    <div class="pg-story-stack">');
     for (let idx = 1; idx < block.photos.length; idx += 1) {
       lines.push(
-        `      ${renderMdxPhotoCell(block.photos[idx]!, block.layout, idx)}`,
+        `      ${renderPhotoCell(block.photos[idx]!, block.layout, idx, renderImg)}`,
       );
     }
     lines.push("    </div>");
@@ -516,17 +663,17 @@ function renderPhotoRowFigure(
     lines.push('  <div class="pg-story-grid pg-story-collage-2-1">');
     lines.push('    <div class="pg-story-stack">');
     stackPhotos.forEach((photo, idx) => {
-      lines.push(`      ${renderMdxPhotoCell(photo, block.layout, idx)}`);
+      lines.push(`      ${renderPhotoCell(photo, block.layout, idx, renderImg)}`);
     });
     lines.push("    </div>");
     lines.push(
-      `    ${renderMdxPhotoCell(primaryPhoto, block.layout, primaryIndex, "pg-story-primary")}`,
+      `    ${renderPhotoCell(primaryPhoto, block.layout, primaryIndex, renderImg, "pg-story-primary")}`,
     );
     lines.push("  </div>");
   } else {
     lines.push('  <div class="pg-story-grid">');
     block.photos.forEach((photo, idx) => {
-      lines.push(`    ${renderMdxPhotoCell(photo, block.layout, idx)}`);
+      lines.push(`    ${renderPhotoCell(photo, block.layout, idx, renderImg)}`);
     });
     lines.push("  </div>");
   }
@@ -543,24 +690,65 @@ function renderPhotoRowFigure(
   return lines.join("\n");
 }
 
+export type BlogExportImageOptions = {
+  imageMode?: BlogExportImageMode;
+  customMediaBaseUrl?: string;
+  astroAssetPath?: string;
+};
+
 /**
  * Generates zero-JS static Astro MDX with clean YAML frontmatter and
- * semantic responsive photo layout blocks referencing `/blog-media/<slug>/<photoId>/web`.
+ * semantic responsive photo layout blocks.
+ *
+ * Supports three image hosting modes:
+ * - `"hosted"` (default): absolute `/blog-media/<slug>/<photoId>/web` URLs with `srcset`.
+ * - `"custom-cdn"`: rewrites URLs to your website's own R2/CDN bucket + portable filenames.
+ * - `"astro-local"`: emits `import { Image } from "astro:assets"` + static ES image imports.
  */
-export function generateAstroMdx(opts: {
-  story: BlogExportStory;
-  photosById: ReadonlyMap<string, BlogExportPhoto>;
-  baseUrl: string;
-}): string {
-  const { story, photosById, baseUrl } = opts;
+export function generateAstroMdx(
+  opts: {
+    story: BlogExportStory;
+    photosById: ReadonlyMap<string, BlogExportPhoto>;
+    baseUrl: string;
+  } & BlogExportImageOptions,
+): string {
+  const {
+    story,
+    photosById,
+    baseUrl,
+    imageMode = "hosted",
+    customMediaBaseUrl,
+    astroAssetPath,
+  } = opts;
   const pubDateDay = resolveStoryPubDateIso(story).slice(0, 10);
+  const bundleFilenames = assignBlogBundlePhotoFilenames(story, photosById);
+  const resolvedCustomBase = resolveCustomMediaBaseUrl(
+    customMediaBaseUrl,
+    story.slug,
+  );
+  const resolvedAssetDir = resolveAstroAssetPath(astroAssetPath, story.slug);
+
   const coverPhotoRaw = story.coverPhotoId
     ? photosById.get(story.coverPhotoId)
     : undefined;
-  const heroImageUrl =
-    coverPhotoRaw && !coverPhotoRaw.hiddenByPhotographer
-      ? buildBlogMediaUrl(baseUrl, story.slug, coverPhotoRaw.id, "web")
-      : "";
+  let heroImageValue = "";
+  if (coverPhotoRaw && !coverPhotoRaw.hiddenByPhotographer) {
+    const bundleFile = bundleFilenames.get(coverPhotoRaw.id);
+    if (imageMode === "astro-local" && bundleFile) {
+      heroImageValue = `${resolvedAssetDir}/${bundleFile}`;
+    } else if (imageMode === "custom-cdn" && bundleFile) {
+      heroImageValue = resolvedCustomBase
+        ? `${resolvedCustomBase}/${encodeURIComponent(bundleFile)}`
+        : `./images/${bundleFile}`;
+    } else {
+      heroImageValue = buildBlogMediaUrl(
+        baseUrl,
+        story.slug,
+        coverPhotoRaw.id,
+        "web",
+      );
+    }
+  }
 
   const frontmatterLines: string[] = [
     "---",
@@ -569,8 +757,8 @@ export function generateAstroMdx(opts: {
     `pubDate: ${escapeYamlString(pubDateDay)}`,
   ];
 
-  if (heroImageUrl) {
-    frontmatterLines.push(`heroImage: ${escapeYamlString(heroImageUrl)}`);
+  if (heroImageValue) {
+    frontmatterLines.push(`heroImage: ${escapeYamlString(heroImageValue)}`);
   }
 
   frontmatterLines.push(
@@ -583,7 +771,55 @@ export function generateAstroMdx(opts: {
   frontmatterLines.push("---");
 
   const resolvedBlocks = resolveStoryBlocks(story, photosById, baseUrl);
+
+  // Collect static ES imports for `astro-local` mode (only photos actually rendered in blocks).
+  const astroImportIdentByPhotoId = new Map<string, string>();
+  const astroImportLines: string[] = [];
+  if (imageMode === "astro-local") {
+    let importSeq = 0;
+    for (const block of resolvedBlocks) {
+      if (block.type !== "row") continue;
+      for (const photo of block.photos) {
+        if (astroImportIdentByPhotoId.has(photo.id)) continue;
+        const bundleFile = bundleFilenames.get(photo.id);
+        if (!bundleFile) continue;
+        importSeq += 1;
+        const ident = `photo${String(importSeq).padStart(2, "0")}`;
+        astroImportIdentByPhotoId.set(photo.id, ident);
+        astroImportLines.push(
+          `import ${ident} from "${resolvedAssetDir}/${bundleFile}";`,
+        );
+      }
+    }
+  }
+
+  const renderImg: CellImgRenderer = (photo, layout, slotIndex, eager) => {
+    const sizes = resolveSizesForLayout(layout, slotIndex);
+    if (imageMode === "astro-local") {
+      const ident = astroImportIdentByPhotoId.get(photo.id);
+      if (ident) {
+        return renderAstroLocalImageTag(ident, photo, sizes, eager);
+      }
+    }
+    if (imageMode === "custom-cdn") {
+      const bundleFile = bundleFilenames.get(photo.id);
+      if (bundleFile) {
+        const src = resolvedCustomBase
+          ? `${resolvedCustomBase}/${encodeURIComponent(bundleFile)}`
+          : `./images/${bundleFile}`;
+        return renderExternalImgTag(src, photo, eager);
+      }
+    }
+    return renderHostedImgTag(photo, sizes, eager);
+  };
+
   const bodyChunks: string[] = [];
+
+  if (imageMode === "astro-local" && astroImportLines.length > 0) {
+    bodyChunks.push(
+      ['import { Image } from "astro:assets";', ...astroImportLines].join("\n"),
+    );
+  }
 
   for (const block of resolvedBlocks) {
     if (block.type === "heading") {
@@ -597,7 +833,7 @@ export function generateAstroMdx(opts: {
       continue;
     }
 
-    bodyChunks.push(renderPhotoRowFigure(block, "mdx"));
+    bodyChunks.push(renderPhotoRowFigure(block, "mdx", renderImg));
   }
 
   if (bodyChunks.length === 0) {
@@ -611,20 +847,50 @@ export function generateAstroMdx(opts: {
  * (Gutenberg Custom HTML / Classic / Showit), Squarespace (Code Block),
  * Ghost, or Webflow.
  */
-export function generateStandaloneHtml(opts: {
-  story: BlogExportStory;
-  photosById: ReadonlyMap<string, BlogExportPhoto>;
-  baseUrl: string;
-  includeStyles?: boolean;
-  includeHero?: boolean;
-}): string {
+export function generateStandaloneHtml(
+  opts: {
+    story: BlogExportStory;
+    photosById: ReadonlyMap<string, BlogExportPhoto>;
+    baseUrl: string;
+    includeStyles?: boolean;
+    includeHero?: boolean;
+  } & Pick<BlogExportImageOptions, "imageMode" | "customMediaBaseUrl">,
+): string {
   const {
     story,
     photosById,
     baseUrl,
     includeStyles = true,
     includeHero = false,
+    imageMode = "hosted",
+    customMediaBaseUrl,
   } = opts;
+
+  const bundleFilenames = assignBlogBundlePhotoFilenames(story, photosById);
+  const resolvedCustomBase = resolveCustomMediaBaseUrl(
+    customMediaBaseUrl,
+    story.slug,
+  );
+
+  const renderImg: CellImgRenderer = (photo, layout, slotIndex, eager) => {
+    const sizes = resolveSizesForLayout(layout, slotIndex);
+    if (imageMode === "custom-cdn") {
+      const bundleFile = bundleFilenames.get(photo.id);
+      if (bundleFile) {
+        const src = resolvedCustomBase
+          ? `${resolvedCustomBase}/${encodeURIComponent(bundleFile)}`
+          : `./images/${bundleFile}`;
+        return renderExternalImgTag(src, photo, eager);
+      }
+    }
+    if (imageMode === "astro-local") {
+      const bundleFile = bundleFilenames.get(photo.id);
+      if (bundleFile) {
+        return renderExternalImgTag(`./images/${bundleFile}`, photo, eager);
+      }
+    }
+    return renderHostedImgTag(photo, sizes, eager);
+  };
 
   const chunks: string[] = [];
 
@@ -651,6 +917,7 @@ export function generateStandaloneHtml(opts: {
             photos: [resolvedCover],
           },
           "html",
+          renderImg,
         ),
       );
     }
@@ -670,7 +937,7 @@ export function generateStandaloneHtml(opts: {
       continue;
     }
 
-    chunks.push(renderPhotoRowFigure(block, "html"));
+    chunks.push(renderPhotoRowFigure(block, "html", renderImg));
   }
 
   if (chunks.length === 0) return "";

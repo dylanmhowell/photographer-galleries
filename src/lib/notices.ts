@@ -12,6 +12,8 @@ const ERRORS: Record<string, string> = {
   invalid_settings: "Please check your studio settings and try again.",
   invalid_logo_url: "Studio logo URL must be a valid public https:// URL.",
   invalid_webhook_url: "CRM webhook URL must be a valid public https:// URL.",
+  invalid_blog_media_url:
+    "Default blog media base URL must be a valid public https:// URL.",
   invalid_timezone: "Please choose a valid IANA timezone (e.g. America/Denver).",
   invalid_gallery: "Please check the gallery fields and try again.",
   gallery_not_found: "Gallery not found.",

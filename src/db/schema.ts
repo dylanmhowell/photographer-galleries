@@ -105,6 +105,8 @@ export const studios = pgTable(
     crmWebhookUrl: text("crm_webhook_url"),
     /** AES-256-GCM encrypted Bearer secret for photographer-crm webhook */
     crmWebhookSecretEnc: text("crm_webhook_secret_enc"),
+    /** Optional default HTTPS base URL for decoupled blog exports (e.g. website R2/CDN bucket) */
+    blogMediaBaseUrl: text("blog_media_base_url"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

@@ -1,10 +1,14 @@
 import type { BlogStoryBlock, BlogStoryRowLayout } from "../db/schema";
 import {
   BLOG_STORY_LAYOUT_CSS,
+  type BlogExportImageMode,
+  DEFAULT_ASTRO_ASSET_PATH,
   buildPublicStoryApiUrl,
   generateAstroMdx,
   generateStandaloneHtml,
   normalizeBaseUrl,
+  resolveAstroAssetPath,
+  resolveCustomMediaBaseUrl,
 } from "../lib/blog-export";
 import {
   BLOG_STORY_ROW_LAYOUTS,
@@ -58,6 +62,7 @@ type StoryBuilderInitState = {
   isDemo: boolean;
   appUrl: string;
   studioSlug: string;
+  defaultBlogMediaBaseUrl: string;
   story: BuilderStory;
   galleries: BuilderGallerySummary[];
   initialPickerGalleryId: string | null;
@@ -182,6 +187,11 @@ function initStoryBuilder(): void {
   let pickerError: string | null = null;
   let pickerTarget: PickerTarget = { kind: "auto" };
   let quickAddLayout: BlogStoryRowLayout = "2-up";
+  let exportImageMode: BlogExportImageMode = init.defaultBlogMediaBaseUrl
+    ? "custom-cdn"
+    : "hosted";
+  let customMediaBaseUrl = init.defaultBlogMediaBaseUrl ?? "";
+  let astroAssetPath = DEFAULT_ASTRO_ASSET_PATH;
   let dirty = false;
   let saving = false;
 
@@ -236,6 +246,17 @@ function initStoryBuilder(): void {
   const exportJsonUrlEl = root.querySelector<HTMLElement>("[data-export-json-url]");
   const exportFeedUrlEl = root.querySelector<HTMLElement>("[data-export-feed-url]");
   const exportDraftWarning = root.querySelector<HTMLElement>("[data-export-draft-warning]");
+  const exportPortableNote = root.querySelector<HTMLElement>("[data-export-portable-note]");
+  const exportModeRadios = Array.from(
+    root.querySelectorAll<HTMLInputElement>("[data-export-mode]"),
+  );
+  const customCdnConfigEl = root.querySelector<HTMLElement>("[data-custom-cdn-config]");
+  const astroLocalConfigEl = root.querySelector<HTMLElement>("[data-astro-local-config]");
+  const exportMediaBaseInput = root.querySelector<HTMLInputElement>("[data-export-media-base]");
+  const exportMediaPreviewEl = root.querySelector<HTMLElement>("[data-export-media-preview]");
+  const exportAstroPathInput = root.querySelector<HTMLInputElement>("[data-export-astro-path]");
+  const exportAstroPreviewEl = root.querySelector<HTMLElement>("[data-export-astro-preview]");
+  const downloadBundleBtn = root.querySelector<HTMLButtonElement>("[data-download-bundle]");
 
   // Picker drawer elements
   const pickerTargetBanner = root.querySelector<HTMLElement>("[data-picker-target]");
@@ -299,6 +320,9 @@ function initStoryBuilder(): void {
       },
       photosById: photoById,
       baseUrl: init.appUrl,
+      imageMode: exportImageMode,
+      customMediaBaseUrl,
+      astroAssetPath,
     });
   }
 
@@ -311,9 +335,31 @@ function initStoryBuilder(): void {
       },
       photosById: photoById,
       baseUrl: init.appUrl,
+      imageMode: exportImageMode,
+      customMediaBaseUrl,
       includeStyles: htmlIncludeStylesInput ? htmlIncludeStylesInput.checked : true,
       includeHero: htmlIncludeHeroInput ? htmlIncludeHeroInput.checked : false,
     });
+  }
+
+  function buildBundleDownloadUrl(): string {
+    const params = new URLSearchParams();
+    params.set("mode", exportImageMode);
+    if (exportImageMode === "custom-cdn" && customMediaBaseUrl.trim()) {
+      params.set("mediaBaseUrl", customMediaBaseUrl.trim());
+    }
+    if (exportImageMode === "astro-local" && astroAssetPath.trim()) {
+      params.set("astroAssetPath", astroAssetPath.trim());
+    }
+    params.set(
+      "includeStyles",
+      htmlIncludeStylesInput && !htmlIncludeStylesInput.checked ? "0" : "1",
+    );
+    params.set(
+      "includeHero",
+      htmlIncludeHeroInput && htmlIncludeHeroInput.checked ? "1" : "0",
+    );
+    return `/api/stories/${encodeURIComponent(story.id)}/bundle?${params.toString()}`;
   }
 
   function buildCurrentJsonUrl(): string {
@@ -1301,6 +1347,23 @@ function initStoryBuilder(): void {
   }
 
   function renderExportPanel(): void {
+    const slug = currentExportSlug();
+    if (customCdnConfigEl) {
+      customCdnConfigEl.hidden = exportImageMode !== "custom-cdn";
+    }
+    if (astroLocalConfigEl) {
+      astroLocalConfigEl.hidden = exportImageMode !== "astro-local";
+    }
+    if (exportMediaPreviewEl) {
+      const resolved = resolveCustomMediaBaseUrl(customMediaBaseUrl, slug);
+      exportMediaPreviewEl.textContent = resolved
+        ? `${resolved}/01-photo.jpg`
+        : "./images/01-photo.jpg (enter your https:// R2/CDN URL above)";
+    }
+    if (exportAstroPreviewEl) {
+      const resolvedDir = resolveAstroAssetPath(astroAssetPath, slug);
+      exportAstroPreviewEl.textContent = `${resolvedDir}/01-photo.jpg`;
+    }
     if (exportMdxCode) {
       exportMdxCode.textContent = buildCurrentMdx();
     }
@@ -1314,7 +1377,10 @@ function initStoryBuilder(): void {
       exportFeedUrlEl.textContent = `${normalizeBaseUrl(init.appUrl)}/api/public/stories?studio=${encodeURIComponent(init.studioSlug)}`;
     }
     if (exportDraftWarning) {
-      exportDraftWarning.hidden = story.published;
+      exportDraftWarning.hidden = story.published || exportImageMode !== "hosted";
+    }
+    if (exportPortableNote) {
+      exportPortableNote.hidden = story.published || exportImageMode === "hosted";
     }
   }
 
@@ -1348,15 +1414,15 @@ function initStoryBuilder(): void {
     if (next === "export") renderExportPanel();
   }
 
-  async function saveStory(): Promise<void> {
-    if (init.isDemo || saving) return;
+  async function saveStory(): Promise<boolean> {
+    if (init.isDemo || saving) return false;
     clearFeedback();
 
     const trimmedTitle = story.title.trim();
     if (!trimmedTitle) {
       showFeedback("Story title is required before saving.", "error");
       titleInput?.focus();
-      return;
+      return false;
     }
 
     saving = true;
@@ -1430,11 +1496,13 @@ function initStoryBuilder(): void {
         "ok",
       );
       renderAll();
+      return true;
     } catch (err) {
       showFeedback(
         err instanceof Error ? err.message : "Could not save story.",
         "error",
       );
+      return false;
     } finally {
       saving = false;
       if (saveBtn) saveBtn.disabled = init.isDemo;
@@ -1591,6 +1659,40 @@ function initStoryBuilder(): void {
   pickerSearchInput?.addEventListener("input", () => {
     pickerSearch = pickerSearchInput.value;
     renderPickerScenesAndGrid();
+  });
+
+  exportModeRadios.forEach((radio) => {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      const mode = radio.value as BlogExportImageMode;
+      exportImageMode = mode;
+      renderExportPanel();
+    });
+  });
+
+  exportMediaBaseInput?.addEventListener("input", () => {
+    customMediaBaseUrl = exportMediaBaseInput.value;
+    renderExportPanel();
+  });
+
+  exportAstroPathInput?.addEventListener("input", () => {
+    astroAssetPath = exportAstroPathInput.value;
+    renderExportPanel();
+  });
+
+  downloadBundleBtn?.addEventListener("click", async () => {
+    if (dirty && !init.isDemo) {
+      const saved = await saveStory();
+      if (!saved) return;
+    }
+    const url = buildBundleDownloadUrl();
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    flashButtonLabel(downloadBundleBtn, "Downloading ZIP…");
   });
 
   htmlIncludeStylesInput?.addEventListener("change", () => {
