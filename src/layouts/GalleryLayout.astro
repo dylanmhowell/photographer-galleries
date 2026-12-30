@@ -1,0 +1,52 @@
+---
+import "../styles/global.css";
+import AppFavicon from "../components/AppFavicon.astro";
+import type { GalleryTheme } from "../db/schema";
+import {
+  brandCssVariables,
+  googleFontsHref,
+  type ResolvedBrand,
+} from "../lib/brand";
+import { getAppBrand } from "../lib/request";
+
+type Props = {
+  title: string;
+  brand: ResolvedBrand;
+  theme: GalleryTheme;
+};
+
+const appBrand = await getAppBrand();
+const { title, brand, theme } = Astro.props;
+const fontsUrl = googleFontsHref(brand);
+const themeColor = theme === "dark" ? "#11100f" : brand.backgroundColor;
+const rootStyle =
+  theme === "dark"
+    ? `--font-sans: ${brand.bodyFont.family}; --font-display: ${brand.headingFont.family}; --color-accent: ${brand.accentColor}; --color-accent-hover: color-mix(in oklab, ${brand.accentColor} 82%, white);`
+    : brandCssVariables(brand);
+---
+
+<!doctype html>
+<html
+  lang="en"
+  data-gallery-surface="true"
+  data-gallery-theme={theme}
+  style={rootStyle}
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content={themeColor} />
+    <meta name="robots" content="noindex, nofollow" />
+    <AppFavicon brand={appBrand} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href={fontsUrl} rel="stylesheet" />
+    <title>{title}</title>
+  </head>
+  <body class="min-h-screen antialiased">
+    <slot />
+  </body>
+</html>

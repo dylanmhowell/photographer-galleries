@@ -1,0 +1,1435 @@
+---
+import { and, asc, eq, inArray } from "drizzle-orm";
+import Icon from "../../components/Icon.astro";
+import {
+  favoriteItems,
+  favoriteLists,
+  galleryVisitors,
+  photos,
+  scenes,
+} from "../../db/schema";
+import GalleryLayout from "../../layouts/GalleryLayout.astro";
+import { resolveBrand } from "../../lib/brand";
+import {
+  canRoleViewPhoto,
+  clientPreAuthCookieName,
+  fallbackClientVisitorEmail,
+  filterPhotosForRole,
+  findGalleryBySlug,
+  formatCentsAsAnnualPrice,
+  isSyntheticVisitorEmail,
+  normalizeEmail,
+  resolveGalleryViewer,
+  verifyClientPreAuthToken,
+} from "../../lib/gallery-access";
+import { getAppContext } from "../../lib/request";
+import { resolveStudioName } from "../../lib/studio";
+
+const slug = Astro.params.slug?.trim();
+if (!slug) {
+  return new Response("Not found", { status: 404 });
+}
+
+const { db, env } = await getAppContext(Astro);
+const gallery = await findGalleryBySlug(db, slug);
+if (!gallery) {
+  return new Response("Not found", { status: 404 });
+}
+
+const viewer = await resolveGalleryViewer(
+  Astro,
+  gallery,
+  env.GALLERY_SESSION_SECRET,
+);
+
+// Draft galleries return 404 for everyone except the owning studio admin.
+if (gallery.status === "draft" && !viewer.isAdmin) {
+  return new Response("Not found", { status: 404 });
+}
+
+const studio = gallery.studio;
+const studioName = resolveStudioName(studio);
+const brand = resolveBrand(studio);
+
+const formattedEventDate = gallery.eventDate
+  ? new Intl.DateTimeFormat("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(gallery.eventDate)
+  : null;
+
+const formattedExpiresAt = gallery.expiresAt
+  ? new Intl.DateTimeFormat("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }).format(gallery.expiresAt)
+  : null;
+
+const renewalPriceLabel = formatCentsAsAnnualPrice(
+  studio.archiveRenewalPriceCents,
+);
+
+const GATE_ERRORS: Record<string, string> = {
+  invalid_client_link:
+    "That private Client Link is invalid or has been replaced. Request a 6-digit code below or ask the studio for a fresh link.",
+  invalid_password: "Incorrect gallery password. Please try again.",
+  invalid_email: "Please enter a valid email address.",
+  password_not_configured:
+    "This password-protected gallery doesn't have a password configured yet. Please contact the studio.",
+  private_gallery_only:
+    "Guest access is disabled on this private gallery.",
+  otp_invalid: "That verification code is incorrect. Please check and try again.",
+  otp_expired: "That verification code has expired. Please request a new one.",
+  otp_locked:
+    "Too many incorrect attempts for that code. Please request a new verification code.",
+  rate_limited: "Too many attempts. Please wait a few minutes and try again.",
+};
+
+const errorCode = Astro.url.searchParams.get("error")?.trim() ?? "";
+const gateError = errorCode ? (GATE_ERRORS[errorCode] ?? "Please try again.") : null;
+const stepParam = Astro.url.searchParams.get("step")?.trim() ?? "";
+const otpSent = Astro.url.searchParams.get("sent") === "1";
+const prefillEmail = Astro.url.searchParams.get("email")?.trim() ?? "";
+
+const isArchivedForVisitor = gallery.status === "archived" && !viewer.isAdmin;
+const showGate = !isArchivedForVisitor && !viewer.canAccess;
+
+let hasClientPreAuth = false;
+if (showGate && gallery.privacyMode === "private" && gallery.galleryPasswordHash) {
+  const preAuthCookie = Astro.cookies.get(
+    clientPreAuthCookieName(gallery.id),
+  )?.value;
+  hasClientPreAuth = await verifyClientPreAuthToken(
+    preAuthCookie,
+    gallery.id,
+    env.GALLERY_SESSION_SECRET,
+  );
+}
+
+// Only query scenes, photos, and favorites once the viewer is authorized.
+type ClientPhoto = {
+  id: string;
+  sceneId: string | null;
+  sceneName: string | null;
+  filename: string;
+  width: number;
+  height: number;
+  alt: string;
+  hiddenByClient: boolean;
+  hiddenByPhotographer: boolean;
+};
+
+type ClientFavoriteList = {
+  id: string;
+  name: string;
+  photoIds: string[];
+};
+
+let galleryScenes: Array<{ id: string; name: string; count: number }> = [];
+let clientPhotos: ClientPhoto[] = [];
+let favoriteListsData: ClientFavoriteList[] = [];
+let coverPhoto: ClientPhoto | null = null;
+let mainVisibleCount = 0;
+let hiddenCount = 0;
+let hasVisitorEmailRecord = false;
+
+if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
+  const [rawScenes, rawPhotos] = await Promise.all([
+    db
+      .select()
+      .from(scenes)
+      .where(eq(scenes.galleryId, gallery.id))
+      .orderBy(asc(scenes.sortOrder), asc(scenes.createdAt)),
+    db
+      .select()
+      .from(photos)
+      .where(eq(photos.galleryId, gallery.id))
+      .orderBy(asc(photos.sortOrder), asc(photos.createdAt)),
+  ]);
+
+  const roleFiltered = filterPhotosForRole(rawPhotos, viewer.effectiveRole);
+  const sceneNameMap = new Map(rawScenes.map((s) => [s.id, s.name]));
+
+  clientPhotos = roleFiltered.map((p) => ({
+    id: p.id,
+    sceneId: p.sceneId,
+    sceneName: p.sceneId ? (sceneNameMap.get(p.sceneId) ?? null) : null,
+    filename: p.filename,
+    width: Math.max(1, p.width),
+    height: Math.max(1, p.height),
+    alt: p.altText?.trim() || `${gallery.title} — ${p.filename}`,
+    hiddenByClient: p.hiddenByClient,
+    hiddenByPhotographer: p.hiddenByPhotographer,
+  }));
+
+  const sceneCounts = new Map<string, number>();
+  for (const p of clientPhotos) {
+    const isHiddenTabPhoto = p.hiddenByClient || p.hiddenByPhotographer;
+    if (isHiddenTabPhoto) {
+      hiddenCount += 1;
+    } else {
+      mainVisibleCount += 1;
+      if (p.sceneId) {
+        sceneCounts.set(p.sceneId, (sceneCounts.get(p.sceneId) ?? 0) + 1);
+      }
+    }
+  }
+
+  galleryScenes = rawScenes
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      count: sceneCounts.get(s.id) ?? 0,
+    }))
+    .filter((s) => s.count > 0);
+
+  const nonHiddenPhotos = clientPhotos.filter(
+    (p) => !p.hiddenByClient && !p.hiddenByPhotographer,
+  );
+  coverPhoto =
+    (gallery.coverPhotoId
+      ? nonHiddenPhotos.find((p) => p.id === gallery.coverPhotoId)
+      : undefined) ??
+    nonHiddenPhotos[0] ??
+    clientPhotos[0] ??
+    null;
+
+  // Load visitor's named Favorites lists if backed by a visitor record.
+  let visitorId: string | null = null;
+  if (viewer.session?.vid) {
+    const existingVisitor = await db.query.galleryVisitors.findFirst({
+      where: and(
+        eq(galleryVisitors.id, viewer.session.vid),
+        eq(galleryVisitors.galleryId, gallery.id),
+      ),
+      columns: { id: true },
+    });
+    visitorId = existingVisitor?.id ?? null;
+  } else if (viewer.isAdmin) {
+    const adminEmail =
+      normalizeEmail(viewer.adminEmail) ?? fallbackClientVisitorEmail(gallery.id);
+    const adminVisitor = await db.query.galleryVisitors.findFirst({
+      where: and(
+        eq(galleryVisitors.galleryId, gallery.id),
+        eq(galleryVisitors.email, adminEmail),
+      ),
+      columns: { id: true },
+    });
+    visitorId = adminVisitor?.id ?? null;
+  }
+
+  hasVisitorEmailRecord = Boolean(visitorId || viewer.isAdmin);
+
+  if (visitorId) {
+    const lists = await db
+      .select()
+      .from(favoriteLists)
+      .where(
+        and(
+          eq(favoriteLists.galleryId, gallery.id),
+          eq(favoriteLists.visitorId, visitorId),
+        ),
+      )
+      .orderBy(asc(favoriteLists.createdAt));
+
+    if (lists.length > 0) {
+      const items = await db
+        .select({
+          listId: favoriteItems.listId,
+          photoId: favoriteItems.photoId,
+          hiddenByPhotographer: photos.hiddenByPhotographer,
+          hiddenByClient: photos.hiddenByClient,
+        })
+        .from(favoriteItems)
+        .innerJoin(photos, eq(favoriteItems.photoId, photos.id))
+        .where(
+          inArray(
+            favoriteItems.listId,
+            lists.map((l) => l.id),
+          ),
+        )
+        .orderBy(asc(favoriteItems.createdAt));
+
+      const itemsByList = new Map<string, string[]>();
+      for (const item of items) {
+        if (!canRoleViewPhoto(item, viewer.effectiveRole)) continue;
+        const arr = itemsByList.get(item.listId) ?? [];
+        arr.push(item.photoId);
+        itemsByList.set(item.listId, arr);
+      }
+
+      favoriteListsData = lists.map((list) => ({
+        id: list.id,
+        name: list.name,
+        photoIds: itemsByList.get(list.id) ?? [],
+      }));
+    }
+  }
+}
+
+const canHidePhotos =
+  viewer.isAdmin ||
+  (viewer.effectiveRole === "client" && gallery.clientCanHidePhotos);
+const showHiddenTab = canHidePhotos || (viewer.effectiveRole === "client" && hiddenCount > 0);
+const allowWebDownload = viewer.isAdmin || gallery.allowWebDownload;
+const allowFullResDownload = viewer.isAdmin || gallery.allowFullResDownload;
+const requiresDownloadPin =
+  !viewer.isAdmin &&
+  viewer.session?.role !== "client" &&
+  Boolean(gallery.downloadPinHash) &&
+  !viewer.session?.pinVerified;
+
+const activeInitialFavorites = new Set(favoriteListsData[0]?.photoIds ?? []);
+const visitorDisplayEmail =
+  viewer.session?.email && !isSyntheticVisitorEmail(viewer.session.email)
+    ? viewer.session.email
+    : null;
+
+const clientStateJson =
+  !isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole
+    ? JSON.stringify({
+        galleryId: gallery.id,
+        slug: gallery.slug,
+        role: viewer.effectiveRole,
+        canHide: canHidePhotos,
+        allowWebDownload,
+        allowFullResDownload,
+        requiresDownloadPin,
+        requiresEmailForFavorites: !hasVisitorEmailRecord,
+        photos: clientPhotos,
+        favoriteLists: favoriteListsData,
+      })
+    : null;
+
+const instagramUrl = studio.instagramHandle
+  ? `https://instagram.com/${studio.instagramHandle.replace(/^@/, "")}`
+  : null;
+---
+
+<GalleryLayout
+  title={`${gallery.title} — ${studioName}`}
+  brand={brand}
+  theme={gallery.theme}
+>
+  {/* 1. ARCHIVED GALLERY VIEW */}
+  {isArchivedForVisitor ? (
+    <main class="flex min-h-screen flex-col items-center justify-center px-5 py-16">
+      <div class="w-full max-w-lg text-center">
+        <div class="mb-8 flex flex-col items-center gap-3">
+          {brand.logoUrl ? (
+            <img
+              src={brand.logoUrl}
+              alt={studioName}
+              class="max-h-14 w-auto object-contain"
+            />
+          ) : (
+            <p class="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--color-ink-muted)]">
+              {studioName}
+            </p>
+          )}
+        </div>
+
+        <section class="panel p-8 text-center sm:p-10">
+          <div class="mx-auto flex size-12 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-paper)] text-[var(--color-accent)]">
+            <Icon name="archive" class="size-6" />
+          </div>
+
+          <p class="mt-5 text-xs font-semibold uppercase tracking-[0.18em] text-[var(--color-ink-muted)]">
+            Gallery Archived
+          </p>
+          <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">
+            {gallery.title}
+          </h1>
+          {(formattedEventDate || gallery.location) && (
+            <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
+              {[formattedEventDate, gallery.location].filter(Boolean).join(" · ")}
+            </p>
+          )}
+
+          <p class="mx-auto mt-5 max-w-md text-sm leading-relaxed text-[var(--color-ink-muted)]">
+            This gallery's online viewing window has ended, and the photos are safely stored in archival backup. Reach out to the studio to restore online access and downloads.
+          </p>
+
+          {renewalPriceLabel && (
+            <div class="mt-6 rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)] px-4 py-3 text-sm">
+              <span class="text-[var(--color-ink-muted)]">Annual backup renewal: </span>
+              <strong class="font-semibold text-[var(--color-ink)]">
+                {renewalPriceLabel}
+              </strong>
+            </div>
+          )}
+
+          <div class="mt-7 flex flex-wrap items-center justify-center gap-3">
+            {studio.contactEmail && (
+              <a
+                href={`mailto:${studio.contactEmail}?subject=${encodeURIComponent(`Restore gallery: ${gallery.title}`)}`}
+                class="btn btn-primary"
+              >
+                <Icon name="mail" class="size-4" />
+                Contact {studio.contactEmail}
+              </a>
+            )}
+            {studio.websiteUrl && (
+              <a
+                href={studio.websiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-secondary"
+              >
+                Visit studio website
+              </a>
+            )}
+          </div>
+        </section>
+      </div>
+    </main>
+  ) : showGate ? (
+    /* 2. 3-TIER ACCESS GATES (Standard Email / Password / Private Client-Only) */
+    <main class="flex min-h-screen flex-col items-center justify-center px-5 py-16">
+      <div class="w-full max-w-md">
+        <div class="mb-8 flex flex-col items-center text-center">
+          {brand.logoUrl ? (
+            <img
+              src={brand.logoUrl}
+              alt={studioName}
+              class="max-h-14 w-auto object-contain"
+            />
+          ) : (
+            <p class="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--color-ink-muted)]">
+              {studioName}
+            </p>
+          )}
+          <h1 class="mt-4 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+            {gallery.title}
+          </h1>
+          {(formattedEventDate || gallery.location) && (
+            <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
+              {[formattedEventDate, gallery.location].filter(Boolean).join(" · ")}
+            </p>
+          )}
+        </div>
+
+        <section class="panel p-6 sm:p-8">
+          {gateError && (
+            <p
+              class="mb-5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-700 dark:text-rose-200"
+              role="alert"
+            >
+              {gateError}
+            </p>
+          )}
+
+          {/* PRIVATE / CLIENT-ONLY MODE */}
+          {gallery.privacyMode === "private" ? (
+            hasClientPreAuth ? (
+              <form
+                method="POST"
+                action={`/api/g/${encodeURIComponent(gallery.slug)}/passcode`}
+                class="grid gap-4"
+              >
+                <div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--color-accent)]">
+                  <Icon name="shield" class="size-4" />
+                  Client link verified · Step 2 of 2
+                </div>
+                <p class="text-sm text-[var(--color-ink-muted)]">
+                  Enter your private gallery passcode to unlock your photos.
+                </p>
+
+                <div class="field">
+                  <label for="private-passcode">Gallery passcode</label>
+                  <input
+                    id="private-passcode"
+                    name="password"
+                    type="password"
+                    required
+                    autofocus
+                    autocomplete="current-password"
+                    placeholder="Enter passcode"
+                  />
+                </div>
+
+                <button type="submit" class="btn btn-primary w-full">
+                  Unlock private gallery
+                </button>
+              </form>
+            ) : (
+              <div class="grid gap-5">
+                <div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--color-accent)]">
+                  <Icon name="shield" class="size-4" />
+                  Private Client-Only Gallery
+                </div>
+                <p class="text-sm leading-relaxed text-[var(--color-ink-muted)]">
+                  This gallery is strictly private. Open it with your private Client Link, or sign in with a one-time 6-digit code sent to the client email on file.
+                </p>
+
+                {otpSent && (
+                  <p
+                    class="rounded-lg border border-teal-600/30 bg-teal-600/10 px-3.5 py-2.5 text-sm"
+                    role="status"
+                  >
+                    If that email matches the client on file, a 6-digit verification code has been sent. Codes expire in 10 minutes.
+                  </p>
+                )}
+
+                {otpSent || stepParam === "otp" ? (
+                  <>
+                    {otpSent ? (
+                      <form
+                        method="POST"
+                        action={`/api/g/${encodeURIComponent(gallery.slug)}/otp/verify`}
+                        class="grid gap-4"
+                      >
+                        <div class="field">
+                          <label for="otp-verify-email">Client email</label>
+                          <input
+                            id="otp-verify-email"
+                            name="email"
+                            type="email"
+                            required
+                            value={prefillEmail}
+                            autocomplete="email"
+                            placeholder="you@example.com"
+                          />
+                        </div>
+
+                        <div class="field">
+                          <label for="otp-code">6-digit verification code</label>
+                          <input
+                            id="otp-code"
+                            name="code"
+                            type="text"
+                            inputmode="numeric"
+                            pattern="[0-9\s-]{6,10}"
+                            maxlength="10"
+                            required
+                            autofocus
+                            autocomplete="one-time-code"
+                            placeholder="123456"
+                            class="text-center font-mono text-lg tracking-[0.25em]"
+                          />
+                        </div>
+
+                        <button type="submit" class="btn btn-primary w-full">
+                          Verify &amp; open gallery
+                        </button>
+                      </form>
+                    ) : null}
+
+                    <form
+                      method="POST"
+                      action={`/api/g/${encodeURIComponent(gallery.slug)}/otp/request`}
+                      class:list={["grid gap-4", otpSent && "border-t border-[var(--color-line)] pt-4"]}
+                    >
+                      {otpSent && (
+                        <p class="text-xs font-semibold text-[var(--color-ink-muted)]">
+                          Need a fresh code?
+                        </p>
+                      )}
+                      <div class="field">
+                        <label for="otp-request-email">Client email address</label>
+                        <input
+                          id="otp-request-email"
+                          name="email"
+                          type="email"
+                          required
+                          value={prefillEmail}
+                          autocomplete="email"
+                          placeholder="you@example.com"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        class:list={[
+                          "btn w-full",
+                          otpSent ? "btn-secondary text-sm" : "btn-primary",
+                        ]}
+                      >
+                        {otpSent ? "Send a new 6-digit code" : "Email me a 6-digit code"}
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <form
+                    method="POST"
+                    action={`/api/g/${encodeURIComponent(gallery.slug)}/otp/request`}
+                    class="grid gap-4"
+                  >
+                    <div class="field">
+                      <label for="private-email">Client email address</label>
+                      <input
+                        id="private-email"
+                        name="email"
+                        type="email"
+                        required
+                        autocomplete="email"
+                        placeholder="you@example.com"
+                      />
+                    </div>
+                    <button type="submit" class="btn btn-primary w-full">
+                      <Icon name="mail" class="size-4" />
+                      Email me a 6-digit code
+                    </button>
+                  </form>
+                )}
+              </div>
+            )
+          ) : gallery.privacyMode === "password" ? (
+            /* PASSWORD PROTECTED MODE */
+            <form
+              method="POST"
+              action={`/api/g/${encodeURIComponent(gallery.slug)}/access`}
+              class="grid gap-4"
+            >
+              <div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--color-accent)]">
+                <Icon name="lock" class="size-4" />
+                Password Protected Gallery
+              </div>
+              <p class="text-sm text-[var(--color-ink-muted)]">
+                Enter the gallery password shared by the couple or studio.
+              </p>
+
+              <div class="field">
+                <label for="gallery-password">Gallery password</label>
+                <input
+                  id="gallery-password"
+                  name="password"
+                  type="password"
+                  required
+                  autofocus
+                  autocomplete="current-password"
+                  placeholder="Enter password"
+                />
+              </div>
+
+              <div class="field">
+                <label for="guest-email-pw">
+                  Your email {gallery.requireGuestEmail ? "" : "(optional — enables Favorites)"}
+                </label>
+                <input
+                  id="guest-email-pw"
+                  name="email"
+                  type="email"
+                  required={gallery.requireGuestEmail}
+                  autocomplete="email"
+                  placeholder="you@example.com"
+                />
+              </div>
+
+              <div class="field">
+                <label for="guest-name-pw">Your name (optional)</label>
+                <input
+                  id="guest-name-pw"
+                  name="name"
+                  type="text"
+                  maxlength="120"
+                  autocomplete="name"
+                  placeholder="Your name"
+                />
+              </div>
+
+              <button type="submit" class="btn btn-primary mt-1 w-full">
+                Open gallery
+              </button>
+            </form>
+          ) : (
+            /* STANDARD EMAIL GATE MODE */
+            <form
+              method="POST"
+              action={`/api/g/${encodeURIComponent(gallery.slug)}/access`}
+              class="grid gap-4"
+            >
+              <p class="text-sm leading-relaxed text-[var(--color-ink-muted)]">
+                Enter your email to view the gallery and save Favorites. No password or account needed.
+              </p>
+
+              <div class="field">
+                <label for="guest-email">Email address</label>
+                <input
+                  id="guest-email"
+                  name="email"
+                  type="email"
+                  required
+                  autofocus
+                  autocomplete="email"
+                  placeholder="you@example.com"
+                />
+              </div>
+
+              <div class="field">
+                <label for="guest-name">Your name (optional)</label>
+                <input
+                  id="guest-name"
+                  name="name"
+                  type="text"
+                  maxlength="120"
+                  autocomplete="name"
+                  placeholder="Your name"
+                />
+              </div>
+
+              <button type="submit" class="btn btn-primary mt-1 w-full">
+                Enter gallery
+              </button>
+            </form>
+          )}
+        </section>
+
+        {studio.contactEmail && (
+          <p class="mt-6 text-center text-xs text-[var(--color-ink-muted)]">
+            Need help accessing this gallery?{" "}
+            <a
+              href={`mailto:${studio.contactEmail}`}
+              class="underline hover:text-[var(--color-ink)]"
+            >
+              {studio.contactEmail}
+            </a>
+          </p>
+        )}
+      </div>
+    </main>
+  ) : (
+    /* 3. UNLOCKED BRANDED CLIENT GALLERY VIEW */
+    <div data-client-gallery class="min-h-screen">
+      {/* Hidden CSP-safe initial state payload */}
+      <div
+        id="gallery-state"
+        hidden
+        data-state={clientStateJson}
+      ></div>
+
+      {/* Admin Preview Banner */}
+      {viewer.isAdmin && (
+        <div class="border-b border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-2.5 text-xs">
+          <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="rounded-full bg-[var(--color-accent)] px-2.5 py-0.5 font-semibold text-white">
+                {gallery.status === "draft"
+                  ? "Draft Preview"
+                  : gallery.status === "archived"
+                    ? "Archived Preview"
+                    : "Admin Preview"}
+              </span>
+              <span class="text-[var(--color-ink-muted)]">
+                {gallery.status === "draft"
+                  ? "Only visible to you until published."
+                  : gallery.status === "archived"
+                    ? "Visitors see the archived notice while you can still preview all photos."
+                    : "Viewing with studio admin privileges."}
+              </span>
+            </div>
+            <a
+              href={`/app/galleries/${gallery.id}`}
+              class="font-semibold text-[var(--color-accent)] hover:underline"
+            >
+              ← Back to gallery admin
+            </a>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Bleed Editorial Cover Hero */}
+      {coverPhoto ? (
+        <header class="relative flex min-h-[70vh] flex-col justify-between overflow-hidden bg-stone-950 text-white sm:min-h-[82vh]">
+          <img
+            src={`/media/${gallery.id}/${coverPhoto.id}/web`}
+            alt={gallery.title}
+            class="absolute inset-0 h-full w-full object-cover"
+            style={`object-position: ${gallery.coverFocalX}% ${gallery.coverFocalY}%;`}
+            fetchpriority="high"
+          />
+          <div
+            class="absolute inset-0 bg-gradient-to-b from-black/50 via-black/15 to-black/75"
+            aria-hidden="true"
+          />
+
+          {/* Hero Top Bar */}
+          <div class="relative z-10 mx-auto flex w-full max-w-[1600px] items-center justify-between gap-4 px-5 py-5 sm:px-8">
+            <div class="flex items-center gap-3">
+              {brand.logoUrl ? (
+                <img
+                  src={brand.logoUrl}
+                  alt={studioName}
+                  class="max-h-10 w-auto object-contain drop-shadow"
+                />
+              ) : (
+                <span class="text-xs font-semibold uppercase tracking-[0.22em] text-white/90">
+                  {studioName}
+                </span>
+              )}
+            </div>
+
+            <div class="flex items-center gap-2.5 text-xs">
+              {viewer.effectiveRole === "client" && (
+                <span class="rounded-full border border-white/25 bg-black/35 px-3 py-1 font-semibold backdrop-blur-sm">
+                  Client Access
+                </span>
+              )}
+              {visitorDisplayEmail && (
+                <span class="hidden rounded-full border border-white/20 bg-black/30 px-3 py-1 text-white/85 backdrop-blur-sm sm:inline">
+                  {visitorDisplayEmail}
+                </span>
+              )}
+              {viewer.session && (
+                <form
+                  method="POST"
+                  action={`/api/g/${encodeURIComponent(gallery.slug)}/sign-out`}
+                >
+                  <button
+                    type="submit"
+                    class="rounded-full border border-white/25 bg-black/35 px-3 py-1 font-semibold text-white/90 backdrop-blur-sm transition hover:bg-black/55"
+                  >
+                    Sign out
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+
+          {/* Hero Title & Scroll CTA */}
+          <div class="relative z-10 mx-auto w-full max-w-[1600px] px-5 pb-12 pt-20 sm:px-8 sm:pb-16">
+            <div class="max-w-3xl">
+              {(formattedEventDate || gallery.location) && (
+                <p class="text-xs font-semibold uppercase tracking-[0.22em] text-white/85">
+                  {[formattedEventDate, gallery.location].filter(Boolean).join(" · ")}
+                </p>
+              )}
+              <h1 class="mt-3 font-display text-4xl font-semibold tracking-tight text-white drop-shadow-sm sm:text-6xl">
+                {gallery.title}
+              </h1>
+              {gallery.subtitle && (
+                <p class="mt-3 max-w-2xl text-base text-white/85 sm:text-lg">
+                  {gallery.subtitle}
+                </p>
+              )}
+              <div class="mt-7 flex flex-wrap items-center gap-3">
+                <a
+                  href="#gallery-nav"
+                  class="inline-flex items-center gap-2 rounded-full border border-white/35 bg-white/15 px-5 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-white/25"
+                >
+                  View Gallery
+                  <span class="text-white/75">({mainVisibleCount.toLocaleString()})</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </header>
+      ) : (
+        <header class="border-b border-[var(--color-line)] px-5 py-12 sm:px-8">
+          <div class="mx-auto max-w-[1600px]">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              {brand.logoUrl ? (
+                <img
+                  src={brand.logoUrl}
+                  alt={studioName}
+                  class="max-h-10 w-auto object-contain"
+                />
+              ) : (
+                <p class="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--color-ink-muted)]">
+                  {studioName}
+                </p>
+              )}
+              {viewer.session && (
+                <form
+                  method="POST"
+                  action={`/api/g/${encodeURIComponent(gallery.slug)}/sign-out`}
+                >
+                  <button type="submit" class="btn btn-secondary py-1.5 text-xs">
+                    Sign out
+                  </button>
+                </form>
+              )}
+            </div>
+            <h1 class="mt-6 font-display text-4xl font-semibold tracking-tight">
+              {gallery.title}
+            </h1>
+            {(formattedEventDate || gallery.location) && (
+              <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
+                {[formattedEventDate, gallery.location].filter(Boolean).join(" · ")}
+              </p>
+            )}
+          </div>
+        </header>
+      )}
+
+      {/* Sticky Scene & Favorites Navigation Bar */}
+      <nav
+        id="gallery-nav"
+        aria-label="Gallery sections"
+        class="sticky top-0 z-30 border-b border-[var(--color-line)] bg-[var(--color-paper)]/92 backdrop-blur-md"
+      >
+        <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 sm:px-8">
+          <div
+            class="no-scrollbar flex items-center gap-5 overflow-x-auto"
+            role="tablist"
+            data-scene-tabs
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected="true"
+              class="gallery-tab"
+              data-filter-tab="all"
+            >
+              All
+              <span class="text-xs text-[var(--color-ink-muted)]" data-count-all>
+                {mainVisibleCount}
+              </span>
+            </button>
+
+            {galleryScenes.map((scene) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                class="gallery-tab"
+                data-filter-tab={`scene:${scene.id}`}
+              >
+                {scene.name}
+                <span
+                  class="text-xs text-[var(--color-ink-muted)]"
+                  data-count-scene={scene.id}
+                >
+                  {scene.count}
+                </span>
+              </button>
+            ))}
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              class="gallery-tab"
+              data-filter-tab="favorites"
+            >
+              <Icon name="heart" class="size-4 text-[var(--color-accent)]" />
+              Favorites
+              <span class="text-xs text-[var(--color-ink-muted)]" data-count-favorites>
+                {activeInitialFavorites.size}
+              </span>
+            </button>
+
+            {showHiddenTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                class="gallery-tab"
+                data-filter-tab="hidden"
+              >
+                <Icon name="eye-off" class="size-4" />
+                Hidden
+                <span class="text-xs text-[var(--color-ink-muted)]" data-count-hidden>
+                  {hiddenCount}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Favorites List Switcher & Create Button */}
+          <div class="flex items-center gap-2 py-2">
+            <label class="sr-only" for="favorites-list-select">
+              Active favorites list
+            </label>
+            <select
+              id="favorites-list-select"
+              data-favorites-select
+              class="max-w-[11rem] rounded-lg border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2.5 py-1.5 text-xs font-semibold text-[var(--color-ink)]"
+            >
+              {favoriteListsData.length > 0 ? (
+                favoriteListsData.map((list) => (
+                  <option value={list.id}>
+                    {list.name} ({list.photoIds.length})
+                  </option>
+                ))
+              ) : (
+                <option value="">Favorites (0)</option>
+              )}
+            </select>
+            <button
+              type="button"
+              data-new-list-btn
+              class="inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2.5 py-1.5 text-xs font-semibold text-[var(--color-ink)] transition hover:border-[var(--color-accent)]"
+              title="Create a new named Favorites list"
+            >
+              <Icon name="plus" class="size-3.5" />
+              <span class="hidden sm:inline">New list</span>
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      {/* Main Photo Grid */}
+      <main class="mx-auto max-w-[1600px] px-3 py-6 sm:px-8 sm:py-8">
+        {/* Contextual Banner when viewing Hidden tab */}
+        {showHiddenTab && (
+          <div
+            data-hidden-banner
+            hidden
+            class="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-3 text-sm"
+          >
+            <p class="text-[var(--color-ink-muted)]">
+              <strong class="font-semibold text-[var(--color-ink)]">Hidden photos</strong> are invisible to guests. Click the eye icon on any photo to make it visible again.
+            </p>
+          </div>
+        )}
+
+        {/* Contextual Banner when viewing Favorites tab */}
+        <div
+          data-favorites-banner
+          hidden
+          class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-3 text-sm"
+        >
+          <div>
+            <p class="font-semibold text-[var(--color-ink)]" data-active-list-title>
+              {favoriteListsData[0]?.name ?? "Favorites"}
+            </p>
+            <p class="text-xs text-[var(--color-ink-muted)]">
+              Heart photos anywhere in the gallery to add them to this list, or create separate lists (e.g. Album Selects, Thank-You Card, Parents).
+            </p>
+          </div>
+        </div>
+
+        <div
+          data-empty-state
+          hidden={mainVisibleCount > 0}
+          class="panel mx-auto my-12 max-w-md py-12 text-center"
+        >
+          <Icon name="images" class="mx-auto size-8 text-[var(--color-ink-muted)]" />
+          <p class="mt-3 font-display text-lg font-semibold" data-empty-title>
+            No photos in this view yet
+          </p>
+          <p class="mt-1 text-sm text-[var(--color-ink-muted)]" data-empty-body>
+            Photos uploaded to this gallery will appear here.
+          </p>
+        </div>
+
+        <div class="gallery-justified" data-photo-grid>
+          {clientPhotos.map((photo) => {
+            const ar = Number((photo.width / photo.height).toFixed(4));
+            const isHiddenInitially = photo.hiddenByClient || photo.hiddenByPhotographer;
+            const isFav = activeInitialFavorites.has(photo.id);
+            return (
+              <figure
+                class="gallery-tile group"
+                style={`--ar: ${ar};`}
+                data-photo-tile={photo.id}
+                data-scene-id={photo.sceneId ?? ""}
+                data-hidden-client={photo.hiddenByClient ? "1" : "0"}
+                data-hidden-admin={photo.hiddenByPhotographer ? "1" : "0"}
+                hidden={isHiddenInitially}
+              >
+                <button
+                  type="button"
+                  class="gallery-tile-frame w-full border-0 bg-transparent p-0 text-left"
+                  data-open-lightbox={photo.id}
+                  aria-label={`Open ${photo.filename} in lightbox`}
+                >
+                  <img
+                    src={`/media/${gallery.id}/${photo.id}/thumb`}
+                    alt={photo.alt}
+                    width={photo.width}
+                    height={photo.height}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </button>
+
+                {/* Status Badge (Hidden) */}
+                {(photo.hiddenByClient || photo.hiddenByPhotographer) && (
+                  <span
+                    data-tile-hidden-badge
+                    class="pointer-events-none absolute left-2 top-2 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm"
+                  >
+                    {photo.hiddenByPhotographer ? "Hidden (Admin)" : "Hidden from guests"}
+                  </span>
+                )}
+                {!photo.hiddenByClient && !photo.hiddenByPhotographer && canHidePhotos && (
+                  <span
+                    data-tile-hidden-badge
+                    hidden
+                    class="pointer-events-none absolute left-2 top-2 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm"
+                  >
+                    Hidden from guests
+                  </span>
+                )}
+
+                {/* Hover / Touch Action Controls */}
+                <div class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-2.5 pb-2.5 pt-8 opacity-100 transition sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
+                  <div class="pointer-events-auto flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-fav-toggle={photo.id}
+                      aria-pressed={isFav ? "true" : "false"}
+                      aria-label={isFav ? "Remove from Favorites" : "Add to Favorites"}
+                      class:list={[
+                        "flex size-9 items-center justify-center rounded-full backdrop-blur-sm transition",
+                        isFav
+                          ? "bg-rose-600 text-white"
+                          : "bg-black/45 text-white hover:bg-black/70",
+                      ]}
+                    >
+                      <Icon
+                        name={isFav ? "heart-filled" : "heart"}
+                        class="size-4"
+                      />
+                    </button>
+
+                    {canHidePhotos && !photo.hiddenByPhotographer && (
+                      <button
+                        type="button"
+                        data-hide-toggle={photo.id}
+                        aria-pressed={photo.hiddenByClient ? "true" : "false"}
+                        aria-label={
+                          photo.hiddenByClient
+                            ? "Unhide photo for guests"
+                            : "Hide photo from guests"
+                        }
+                        title={
+                          photo.hiddenByClient
+                            ? "Unhide photo for guests"
+                            : "Hide photo from guests"
+                        }
+                        class="flex size-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/70"
+                      >
+                        <Icon
+                          name={photo.hiddenByClient ? "eye" : "eye-off"}
+                          class="size-4"
+                        />
+                      </button>
+                    )}
+                  </div>
+
+                  {(allowWebDownload || allowFullResDownload) && (
+                    <button
+                      type="button"
+                      data-quick-download={photo.id}
+                      aria-label={`Download ${photo.filename}`}
+                      title="Download photo"
+                      class="pointer-events-auto flex size-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/70"
+                    >
+                      <Icon name="download" class="size-4" />
+                    </button>
+                  )}
+                </div>
+              </figure>
+            );
+          })}
+        </div>
+      </main>
+
+      {/* Branded Studio Footer */}
+      <footer class="mt-12 border-t border-[var(--color-line)] px-5 py-10 text-center text-xs text-[var(--color-ink-muted)] sm:px-8">
+        <div class="mx-auto flex max-w-2xl flex-col items-center gap-2">
+          <p class="font-display text-base font-semibold text-[var(--color-ink)]">
+            {studioName}
+          </p>
+          <div class="flex flex-wrap items-center justify-center gap-4">
+            {studio.websiteUrl && (
+              <a
+                href={studio.websiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="underline hover:text-[var(--color-ink)]"
+              >
+                Website
+              </a>
+            )}
+            {instagramUrl && (
+              <a
+                href={instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="underline hover:text-[var(--color-ink)]"
+              >
+                {studio.instagramHandle}
+              </a>
+            )}
+            {studio.contactEmail && (
+              <a
+                href={`mailto:${studio.contactEmail}`}
+                class="underline hover:text-[var(--color-ink)]"
+              >
+                {studio.contactEmail}
+              </a>
+            )}
+          </div>
+          {formattedExpiresAt && (
+            <p class="mt-1">Online gallery active through {formattedExpiresAt}</p>
+          )}
+        </div>
+      </footer>
+
+      {/* LIGHTBOX OVERLAY */}
+      <div
+        data-lightbox
+        hidden
+        role="dialog"
+        aria-modal="true"
+        aria-label="Photo lightbox"
+        class="fixed inset-0 z-50 flex flex-col bg-stone-950/96 text-white backdrop-blur-sm"
+      >
+        {/* Lightbox Top Bar */}
+        <div class="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div class="min-w-0">
+            <p class="truncate text-sm font-semibold" data-lb-filename></p>
+            <p class="text-xs text-white/65">
+              <span data-lb-counter></span>
+              <span data-lb-scene></span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            data-lb-close
+            aria-label="Close lightbox"
+            class="flex size-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+          >
+            <Icon name="x" class="size-5" />
+          </button>
+        </div>
+
+        {/* Lightbox Main Stage */}
+        <div
+          data-lb-stage
+          class="relative flex min-h-0 flex-1 items-center justify-center px-3 py-2 sm:px-16"
+        >
+          <button
+            type="button"
+            data-lb-prev
+            aria-label="Previous photo"
+            class="absolute left-2 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white transition hover:bg-black/80 sm:left-4"
+          >
+            <Icon name="chevron-left" class="size-6" />
+          </button>
+
+          <img
+            data-lb-img
+            src=""
+            alt=""
+            class="max-h-full max-w-full select-none object-contain shadow-2xl"
+          />
+
+          <button
+            type="button"
+            data-lb-next
+            aria-label="Next photo"
+            class="absolute right-2 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white transition hover:bg-black/80 sm:right-4"
+          >
+            <Icon name="chevron-right" class="size-6" />
+          </button>
+        </div>
+
+        {/* Lightbox Bottom Action Bar */}
+        <div class="flex flex-wrap items-center justify-center gap-2 border-t border-white/10 px-4 py-3 sm:gap-3 sm:px-6">
+          <button
+            type="button"
+            data-lb-fav
+            class="inline-flex min-h-10 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
+          >
+            <Icon name="heart" class="size-4" />
+            <span data-lb-fav-label>Favorite</span>
+          </button>
+
+          {canHidePhotos && (
+            <button
+              type="button"
+              data-lb-hide
+              class="inline-flex min-h-10 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
+            >
+              <Icon name="eye-off" class="size-4" />
+              <span data-lb-hide-label>Hide from guests</span>
+            </button>
+          )}
+
+          {allowWebDownload && (
+            <a
+              data-lb-dl-web
+              href="#"
+              download
+              class="inline-flex min-h-10 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
+            >
+              <Icon name="download" class="size-4" />
+              Web size
+            </a>
+          )}
+
+          {allowFullResDownload && (
+            <button
+              type="button"
+              data-lb-dl-full
+              class="inline-flex min-h-10 items-center gap-2 rounded-full bg-[var(--color-accent)] px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+            >
+              <Icon name="download" class="size-4" />
+              Full resolution
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* MODAL: CREATE NEW FAVORITES LIST */}
+      <div
+        data-modal-new-list
+        hidden
+        role="dialog"
+        aria-modal="true"
+        aria-label="Create favorites list"
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      >
+        <form
+          data-form-new-list
+          class="panel w-full max-w-sm grid gap-4 bg-[var(--color-paper-elevated)] shadow-2xl"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="font-display text-lg font-semibold">New favorites list</h2>
+            <button
+              type="button"
+              data-close-modal
+              aria-label="Close"
+              class="rounded-lg p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+            >
+              <Icon name="x" class="size-5" />
+            </button>
+          </div>
+          <div class="field">
+            <label for="new-list-name">List name</label>
+            <input
+              id="new-list-name"
+              name="name"
+              type="text"
+              required
+              maxlength="60"
+              placeholder="e.g. Album Selects, Parents, Thank-You Card"
+            />
+          </div>
+          <p data-new-list-error hidden class="text-xs text-rose-600"></p>
+          <div class="flex justify-end gap-2">
+            <button type="button" data-close-modal class="btn btn-secondary text-sm">
+              Cancel
+            </button>
+            <button type="submit" class="btn btn-primary text-sm">
+              Create list
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* MODAL: GUEST EMAIL IDENTIFICATION FOR FAVORITES (when email gate was off) */}
+      <div
+        data-modal-guest-email
+        hidden
+        role="dialog"
+        aria-modal="true"
+        aria-label="Save your favorites"
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      >
+        <form
+          data-form-guest-email
+          class="panel w-full max-w-sm grid gap-4 bg-[var(--color-paper-elevated)] shadow-2xl"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="font-display text-lg font-semibold">Save your favorites</h2>
+            <button
+              type="button"
+              data-close-modal
+              aria-label="Close"
+              class="rounded-lg p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+            >
+              <Icon name="x" class="size-5" />
+            </button>
+          </div>
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Enter your email so your Favorites lists stay saved for you and the studio. No password needed.
+          </p>
+          <div class="field">
+            <label for="fav-guest-email">Email address</label>
+            <input
+              id="fav-guest-email"
+              name="email"
+              type="email"
+              required
+              autocomplete="email"
+              placeholder="you@example.com"
+            />
+          </div>
+          <div class="field">
+            <label for="fav-guest-name">Your name (optional)</label>
+            <input
+              id="fav-guest-name"
+              name="name"
+              type="text"
+              maxlength="120"
+              autocomplete="name"
+              placeholder="Your name"
+            />
+          </div>
+          <p data-guest-email-error hidden class="text-xs text-rose-600"></p>
+          <div class="flex justify-end gap-2">
+            <button type="button" data-close-modal class="btn btn-secondary text-sm">
+              Cancel
+            </button>
+            <button type="submit" class="btn btn-primary text-sm">
+              Continue
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* MODAL: FULL-RES DOWNLOAD PIN */}
+      <div
+        data-modal-download-pin
+        hidden
+        role="dialog"
+        aria-modal="true"
+        aria-label="Enter download PIN"
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      >
+        <form
+          data-form-download-pin
+          class="panel w-full max-w-sm grid gap-4 bg-[var(--color-paper-elevated)] shadow-2xl"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="font-display text-lg font-semibold">Full-resolution download PIN</h2>
+            <button
+              type="button"
+              data-close-modal
+              aria-label="Close"
+              class="rounded-lg p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+            >
+              <Icon name="x" class="size-5" />
+            </button>
+          </div>
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Enter the 4-digit download PIN from the studio to unlock full-resolution downloads.
+          </p>
+          <div class="field">
+            <label for="download-pin-input">Download PIN</label>
+            <input
+              id="download-pin-input"
+              name="pin"
+              type="password"
+              required
+              autocomplete="off"
+              placeholder="Enter PIN"
+            />
+          </div>
+          <p data-download-pin-error hidden class="text-xs text-rose-600"></p>
+          <div class="flex justify-end gap-2">
+            <button type="button" data-close-modal class="btn btn-secondary text-sm">
+              Cancel
+            </button>
+            <button type="submit" class="btn btn-primary text-sm">
+              Unlock &amp; download
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <script>
+        import "../../scripts/client-gallery.ts";
+      </script>
+    </div>
+  )}
+</GalleryLayout>

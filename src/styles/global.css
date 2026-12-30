@@ -251,4 +251,122 @@
     background: color-mix(in oklab, var(--color-accent) 11%, white);
     color: var(--color-accent);
   }
+
+  /* --- Branded Client Gallery Surface Themes & Justified Masonry --- */
+  html[data-gallery-surface] body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+
+  html[data-gallery-theme="dark"] {
+    --color-paper: #11100f;
+    --color-paper-elevated: #1b1917;
+    --color-ink: #f5f2ec;
+    --color-ink-muted: #a8a29e;
+    --color-line: #2e2a27;
+    color-scheme: dark;
+  }
+
+  html[data-gallery-theme="dark"] .field input,
+  html[data-gallery-theme="dark"] .field select,
+  html[data-gallery-theme="dark"] .field textarea {
+    background: #141312;
+    color: var(--color-ink);
+    border-color: var(--color-line);
+  }
+
+  html[data-gallery-theme="dark"] .panel {
+    background: color-mix(in oklab, var(--color-paper-elevated) 92%, black);
+  }
+
+  .gallery-justified {
+    --gallery-row-height: 175px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  @media (min-width: 640px) {
+    .gallery-justified {
+      --gallery-row-height: 235px;
+      gap: 0.625rem;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .gallery-justified {
+      --gallery-row-height: 285px;
+      gap: 0.75rem;
+    }
+  }
+
+  .gallery-tile {
+    position: relative;
+    flex-grow: var(--ar, 1.5);
+    flex-basis: calc(var(--ar, 1.5) * var(--gallery-row-height));
+    min-width: min(140px, 46%);
+    overflow: hidden;
+    border-radius: 0.25rem;
+    background: color-mix(in oklab, var(--color-ink) 7%, var(--color-paper));
+  }
+
+  .gallery-tile[hidden] {
+    display: none;
+  }
+
+  .gallery-tile-frame {
+    display: block;
+    width: 100%;
+    aspect-ratio: var(--ar, 1.5);
+    cursor: zoom-in;
+  }
+
+  .gallery-tile-frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 280ms ease;
+  }
+
+  .gallery-tile:hover .gallery-tile-frame img {
+    transform: scale(1.018);
+  }
+
+  .gallery-justified::after {
+    content: "";
+    flex-grow: 999999;
+    min-width: 25%;
+  }
+
+  .gallery-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    white-space: nowrap;
+    border-bottom: 2px solid transparent;
+    padding: 0.75rem 0.25rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-ink-muted);
+    transition: color 140ms ease, border-color 140ms ease;
+    cursor: pointer;
+  }
+
+  .gallery-tab:hover {
+    color: var(--color-ink);
+  }
+
+  .gallery-tab[aria-selected="true"] {
+    color: var(--color-ink);
+    border-bottom-color: var(--color-accent);
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }
