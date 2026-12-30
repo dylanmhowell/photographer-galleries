@@ -5,6 +5,7 @@ import { blogStories, galleries } from "../../../../db/schema";
 import {
   buildPublicStoryApiUrl,
   generateAstroMdx,
+  generateStandaloneHtml,
 } from "../../../../lib/blog-export";
 import {
   extractStoryPhotoIds,
@@ -73,11 +74,13 @@ export const GET: APIRoute = async (context) => {
   const referencedIds = [...extractStoryPhotoIds(story)];
   const { photosById } = await loadStudioPhotosByIds(db, studio.id, referencedIds);
   const mdx = generateAstroMdx({ story, photosById, baseUrl: env.APP_URL });
+  const html = generateStandaloneHtml({ story, photosById, baseUrl: env.APP_URL });
 
   return jsonResponse({
     ok: true,
     story,
     mdx,
+    html,
     publicJsonUrl: buildPublicStoryApiUrl(env.APP_URL, story.slug),
   });
 };
@@ -230,11 +233,17 @@ const handleUpdate: APIRoute = async (context) => {
     photosById,
     baseUrl: env.APP_URL,
   });
+  const html = generateStandaloneHtml({
+    story: updated!,
+    photosById,
+    baseUrl: env.APP_URL,
+  });
 
   return jsonResponse({
     ok: true,
     story: updated,
     mdx,
+    html,
     publicJsonUrl: buildPublicStoryApiUrl(env.APP_URL, updated!.slug),
   });
 };

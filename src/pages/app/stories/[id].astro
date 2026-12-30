@@ -181,6 +181,14 @@ const builderState = {
         <button
           type="button"
           class="btn btn-secondary py-1.5 text-xs"
+          data-copy-html
+        >
+          <Icon name="copy" class="size-3.5" />
+          Copy HTML
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary py-1.5 text-xs"
           data-download-mdx
         >
           <Icon name="download" class="size-3.5" />
@@ -257,7 +265,7 @@ const builderState = {
         class="gallery-tab"
       >
         <Icon name="file-text" class="size-4" />
-        Export (MDX &amp; JSON)
+        Export (MDX, HTML &amp; JSON)
       </button>
     </div>
 
@@ -574,6 +582,45 @@ const builderState = {
         </div>
 
         <pre class="max-h-[28rem] overflow-auto rounded-xl border border-[var(--color-line)] bg-stone-950 p-4 font-mono text-xs leading-relaxed text-stone-100"><code data-export-mdx-code></code></pre>
+      </div>
+
+      <div class="panel grid gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="font-display text-lg font-semibold">
+              Standalone HTML (WordPress, Showit, Squarespace, Ghost, Webflow)
+            </h2>
+            <p class="text-xs text-[var(--color-ink-muted)]">
+              Pure, zero-JS HTML ready to paste into a WordPress Custom HTML block, Showit blog post, or Squarespace Code Block.
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-primary py-1.5 text-xs" data-copy-html>
+              <Icon name="copy" class="size-3.5" />
+              Copy HTML
+            </button>
+            <button type="button" class="btn btn-secondary py-1.5 text-xs" data-download-html>
+              <Icon name="download" class="size-3.5" />
+              Download .html
+            </button>
+            <button type="button" class="btn btn-secondary py-1.5 text-xs" data-copy-css-snippet>
+              Copy Layout CSS
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-5 text-xs">
+          <label class="inline-flex cursor-pointer items-center gap-2 font-medium">
+            <input type="checkbox" data-html-include-styles checked />
+            Include inline <code>&lt;style&gt;</code> (works in one paste without editing theme CSS)
+          </label>
+          <label class="inline-flex cursor-pointer items-center gap-2 font-medium">
+            <input type="checkbox" data-html-include-hero />
+            Include cover hero photo at top
+          </label>
+        </div>
+
+        <pre class="max-h-[28rem] overflow-auto rounded-xl border border-[var(--color-line)] bg-stone-950 p-4 font-mono text-xs leading-relaxed text-stone-100"><code data-export-html-code></code></pre>
       </div>
 
       <div class="panel grid gap-4">

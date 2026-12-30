@@ -10,6 +10,8 @@ import {
   computeVariantDimensions,
   escapeYamlString,
   generateAstroMdx,
+  generateStandaloneHtml,
+  renderSimpleMarkdownToHtml,
 } from "../src/lib/blog-export";
 import {
   canServeBlogMedia,
@@ -429,4 +431,125 @@ test("buildPublicStorySummary and buildPublicStoryDetail produce clean build-tim
     assert.equal(row.photos[1]!.thumbWidth, 400);
     assert.equal(row.photos[1]!.thumbHeight, 600);
   }
+});
+
+test("generateStandaloneHtml outputs zero-JS WordPress/Showit/Squarespace HTML with safe markdown and style/hero toggles", () => {
+  const photosById = new Map<string, BlogExportPhoto>([
+    [
+      "p_hero",
+      {
+        id: "p_hero",
+        filename: "Hero.jpg",
+        width: 3000,
+        height: 2000,
+        altText: "Lakeside hero",
+      },
+    ],
+    [
+      "p1",
+      {
+        id: "p1",
+        filename: "Ceremony.jpg",
+        width: 3000,
+        height: 2000,
+        altText: "Ceremony aisle",
+      },
+    ],
+    [
+      "p_hidden",
+      {
+        id: "p_hidden",
+        filename: "Hidden.jpg",
+        width: 3000,
+        height: 2000,
+        altText: "Private",
+        hiddenByPhotographer: true,
+      },
+    ],
+  ]);
+
+  const story: BlogExportStory = {
+    id: "st_html",
+    slug: "sun-valley-elopement",
+    title: "Sun Valley Elopement",
+    description: "Alpine vows",
+    pubDate: new Date("2026-08-01T12:00:00.000Z"),
+    published: true,
+    publishedAt: new Date("2026-08-02T12:00:00.000Z"),
+    createdAt: new Date("2026-08-01T12:00:00.000Z"),
+    updatedAt: new Date("2026-08-02T12:00:00.000Z"),
+    coverPhotoId: "p_hero",
+    categories: ["Elopements"],
+    tags: ["Sun Valley"],
+    blocks: [
+      { id: "h1", type: "heading", level: 2, text: "Morning <Light> & Vows" },
+      {
+        id: "t1",
+        type: "text",
+        markdown:
+          'We started at **sunrise** with *warm* coffee and [venue](https://example.com/venue) plus [bad](javascript:alert(1)).\n\n- First look\n- Mountain portraits\n\n<script>alert("xss")</script>',
+      },
+      {
+        id: "r1",
+        type: "row",
+        layout: "1-up",
+        photoIds: ["p1"],
+        caption: "Ceremony {moment} & vows",
+      },
+      {
+        id: "r2",
+        type: "row",
+        layout: "1-up",
+        photoIds: ["p_hidden"],
+      },
+    ],
+  };
+
+  const withStyles = generateStandaloneHtml({
+    story,
+    photosById,
+    baseUrl: "https://galleries.studio.com",
+    includeStyles: true,
+    includeHero: false,
+  });
+
+  // No YAML frontmatter, includes inline CSS, excludes hero when includeHero=false
+  assert.doesNotMatch(withStyles, /^---/);
+  assert.match(withStyles, /^<style>\n/);
+  assert.match(withStyles, /\.pg-story-row/);
+  assert.doesNotMatch(withStyles, /p_hero/);
+  assert.doesNotMatch(withStyles, /p_hidden/);
+
+  // Headings, safe Markdown HTML, XSS & javascript: neutralized, captions keep literal braces in HTML
+  assert.match(withStyles, /<h2>Morning &lt;Light&gt; &amp; Vows<\/h2>/);
+  assert.match(withStyles, /<strong>sunrise<\/strong>/);
+  assert.match(withStyles, /<em>warm<\/em>/);
+  assert.match(
+    withStyles,
+    /<a href="https:\/\/example\.com\/venue" rel="noopener noreferrer">venue<\/a>/,
+  );
+  assert.doesNotMatch(withStyles, /javascript:/i);
+  assert.doesNotMatch(withStyles, /<script>/i);
+  assert.match(withStyles, /&lt;script&gt;alert\("xss"\)&lt;\/script&gt;/);
+  assert.match(withStyles, /<ul>\n  <li>First look<\/li>\n  <li>Mountain portraits<\/li>\n<\/ul>/);
+  assert.match(
+    withStyles,
+    /<figcaption class="pg-story-caption">Ceremony \{moment\} &amp; vows<\/figcaption>/,
+  );
+
+  // Clean HTML without <style> and with hero included
+  const cleanWithHero = generateStandaloneHtml({
+    story,
+    photosById,
+    baseUrl: "https://galleries.studio.com",
+    includeStyles: false,
+    includeHero: true,
+  });
+  assert.doesNotMatch(cleanWithHero, /<style>/);
+  assert.match(
+    cleanWithHero,
+    /https:\/\/galleries\.studio\.com\/blog-media\/sun-valley-elopement\/p_hero\/web/,
+  );
+
+  assert.equal(renderSimpleMarkdownToHtml("Line 1\nLine 2"), "<p>Line 1<br />\nLine 2</p>");
 });

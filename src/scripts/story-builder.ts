@@ -1,7 +1,9 @@
 import type { BlogStoryBlock, BlogStoryRowLayout } from "../db/schema";
 import {
+  BLOG_STORY_LAYOUT_CSS,
   buildPublicStoryApiUrl,
   generateAstroMdx,
+  generateStandaloneHtml,
   normalizeBaseUrl,
 } from "../lib/blog-export";
 import {
@@ -69,26 +71,6 @@ type PickerTarget =
   | { kind: "cover" }
   | { kind: "slot"; blockId: string; slotIndex: number };
 
-const EXPORT_CSS_SNIPPET = `/* Photographer Galleries — Responsive Static Blog Row Layouts */
-.pg-story-row { margin: 1.5rem 0; }
-.pg-story-grid { display: flex; gap: 0.5rem; align-items: stretch; }
-.pg-story-cell { flex: var(--pg-ar, 1.5) 1 0%; min-width: 0; overflow: hidden; }
-.pg-story-cell img { display: block; width: 100%; height: 100%; object-fit: cover; aspect-ratio: var(--pg-ar, 1.5); }
-.pg-layout-1-up .pg-story-cell { flex: 1 1 100%; }
-.pg-story-collage-1-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 0.5rem; align-items: stretch; }
-.pg-story-collage-2-1 { display: grid; grid-template-columns: 1fr 1.35fr; gap: 0.5rem; align-items: stretch; }
-.pg-story-stack { display: grid; grid-template-rows: 1fr 1fr; gap: 0.5rem; min-width: 0; }
-.pg-story-primary { height: 100%; }
-.pg-story-primary img { aspect-ratio: auto; height: 100%; }
-.pg-story-stack .pg-story-cell img { aspect-ratio: 4 / 3; height: 100%; }
-.pg-story-caption { margin-top: 0.5rem; text-align: center; font-size: 0.875rem; opacity: 0.75; }
-@media (max-width: 639px) {
-  .pg-layout-3-up .pg-story-grid,
-  .pg-story-collage-1-2,
-  .pg-story-collage-2-1 { display: grid; grid-template-columns: 1fr; }
-  .pg-story-primary img { aspect-ratio: var(--pg-ar, 1.5); }
-}`;
-
 function createBlockId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `blk_${crypto.randomUUID().slice(0, 8)}`;
@@ -139,8 +121,12 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function downloadTextFile(filename: string, content: string): void {
-  const blob = new Blob([content], { type: "text/mdx;charset=utf-8" });
+function downloadTextFile(
+  filename: string,
+  content: string,
+  mimeType = "text/mdx;charset=utf-8",
+): void {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -240,6 +226,13 @@ function initStoryBuilder(): void {
   // Preview & Export containers
   const previewCanvas = root.querySelector<HTMLElement>("[data-preview-canvas]");
   const exportMdxCode = root.querySelector<HTMLElement>("[data-export-mdx-code]");
+  const exportHtmlCode = root.querySelector<HTMLElement>("[data-export-html-code]");
+  const htmlIncludeStylesInput = root.querySelector<HTMLInputElement>(
+    "[data-html-include-styles]",
+  );
+  const htmlIncludeHeroInput = root.querySelector<HTMLInputElement>(
+    "[data-html-include-hero]",
+  );
   const exportJsonUrlEl = root.querySelector<HTMLElement>("[data-export-json-url]");
   const exportFeedUrlEl = root.querySelector<HTMLElement>("[data-export-feed-url]");
   const exportDraftWarning = root.querySelector<HTMLElement>("[data-export-draft-warning]");
@@ -306,6 +299,20 @@ function initStoryBuilder(): void {
       },
       photosById: photoById,
       baseUrl: init.appUrl,
+    });
+  }
+
+  function buildCurrentHtml(): string {
+    return generateStandaloneHtml({
+      story: {
+        ...story,
+        slug: currentExportSlug(),
+        pubDate: story.pubDate ? `${story.pubDate}T12:00:00.000Z` : null,
+      },
+      photosById: photoById,
+      baseUrl: init.appUrl,
+      includeStyles: htmlIncludeStylesInput ? htmlIncludeStylesInput.checked : true,
+      includeHero: htmlIncludeHeroInput ? htmlIncludeHeroInput.checked : false,
     });
   }
 
@@ -1297,6 +1304,9 @@ function initStoryBuilder(): void {
     if (exportMdxCode) {
       exportMdxCode.textContent = buildCurrentMdx();
     }
+    if (exportHtmlCode) {
+      exportHtmlCode.textContent = buildCurrentHtml();
+    }
     if (exportJsonUrlEl) {
       exportJsonUrlEl.textContent = buildCurrentJsonUrl();
     }
@@ -1583,6 +1593,14 @@ function initStoryBuilder(): void {
     renderPickerScenesAndGrid();
   });
 
+  htmlIncludeStylesInput?.addEventListener("change", () => {
+    renderExportPanel();
+  });
+
+  htmlIncludeHeroInput?.addEventListener("change", () => {
+    renderExportPanel();
+  });
+
   // Export action buttons (can exist in both header toolbar and export tab)
   root.querySelectorAll<HTMLButtonElement>("[data-copy-mdx]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1591,11 +1609,35 @@ function initStoryBuilder(): void {
     });
   });
 
+  root.querySelectorAll<HTMLButtonElement>("[data-copy-html]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const ok = await copyToClipboard(buildCurrentHtml());
+      flashButtonLabel(btn, ok ? "Copied HTML!" : "Copy failed");
+    });
+  });
+
   root
     .querySelectorAll<HTMLButtonElement>("[data-download-mdx]")
     .forEach((btn) => {
       btn.addEventListener("click", () => {
-        downloadTextFile(`${currentExportSlug()}.mdx`, buildCurrentMdx());
+        downloadTextFile(
+          `${currentExportSlug()}.mdx`,
+          buildCurrentMdx(),
+          "text/mdx;charset=utf-8",
+        );
+        flashButtonLabel(btn, "Downloaded!");
+      });
+    });
+
+  root
+    .querySelectorAll<HTMLButtonElement>("[data-download-html]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        downloadTextFile(
+          `${currentExportSlug()}.html`,
+          buildCurrentHtml(),
+          "text/html;charset=utf-8",
+        );
         flashButtonLabel(btn, "Downloaded!");
       });
     });
@@ -1613,7 +1655,7 @@ function initStoryBuilder(): void {
     .querySelectorAll<HTMLButtonElement>("[data-copy-css-snippet]")
     .forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const ok = await copyToClipboard(EXPORT_CSS_SNIPPET);
+        const ok = await copyToClipboard(BLOG_STORY_LAYOUT_CSS);
         flashButtonLabel(btn, ok ? "Copied CSS!" : "Copy failed");
       });
     });
