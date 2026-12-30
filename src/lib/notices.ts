@@ -23,6 +23,8 @@ const ERRORS: Record<string, string> = {
     "Add a Client Email or CRM Job ID on this gallery so photographer-crm can match the job.",
   crm_delivery_failed: "Could not deliver gallery to photographer-crm.",
   invalid_lifecycle_action: "Unknown archival action. Please try again.",
+  invalid_story: "Please check your blog story details and try again.",
+  story_not_found: "Blog story not found.",
 };
 
 const NOTICES: Record<string, string> = {
@@ -45,6 +47,9 @@ const NOTICES: Record<string, string> = {
   scene_added: "Scene added.",
   scene_updated: "Scene updated.",
   scene_deleted: "Scene deleted.",
+  story_created: "Blog story draft created. Pick photos from the drawer to compose your layout.",
+  story_saved: "Blog story saved.",
+  story_deleted: "Blog story deleted.",
 };
 
 export function resolveError(code: string | null): string | null {

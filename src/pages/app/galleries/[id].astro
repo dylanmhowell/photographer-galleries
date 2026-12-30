@@ -215,6 +215,13 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
           Generate Client Link
         </button>
       </form>
+      <form method="POST" action="/api/stories">
+        <input type="hidden" name="galleryId" value={gallery.id} />
+        <button type="submit" class="btn btn-primary text-sm" disabled={isDemo}>
+          <Icon name="layout" class="size-4" />
+          Create Blog Story
+        </button>
+      </form>
     </div>
   </div>
 
