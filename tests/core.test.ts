@@ -22,6 +22,14 @@ import {
 } from "../src/lib/security";
 import { resolveNotice } from "../src/lib/notices";
 import {
+  countPhotosByOrientation,
+  filterPhotosByOrientation,
+  formatOrientationLabel,
+  getPhotoOrientation,
+  normalizeOrientationFilter,
+  normalizeThumbnailFitMode,
+} from "../src/lib/photo-orientation";
+import {
   normalizeGallerySectionLabel,
   normalizeInstagramHandle,
   normalizeWebsiteUrl,
@@ -233,5 +241,61 @@ test("gallery section label defaults to Folder and pluralizes custom labels clea
   assert.equal(
     resolveNotice("photos_moved", resolveGallerySectionLabel({ gallerySectionLabel: "Set" })),
     "Selected photos moved to set.",
+  );
+});
+
+test("photo orientation helpers classify, count, and filter portrait, landscape, and square photos", () => {
+  assert.equal(getPhotoOrientation(4000, 6000), "portrait");
+  assert.equal(getPhotoOrientation(1080, 1350), "portrait"); // 4:5 Instagram
+  assert.equal(getPhotoOrientation(6000, 4000), "landscape");
+  assert.equal(getPhotoOrientation(1600, 1200), "landscape");
+  assert.equal(getPhotoOrientation(2000, 2000), "square");
+  assert.equal(getPhotoOrientation(2000, 2040), "square"); // within 5% tolerance
+  assert.equal(getPhotoOrientation(0, 0), "square");
+
+  assert.equal(normalizeOrientationFilter("Portrait"), "portrait");
+  assert.equal(normalizeOrientationFilter(" landscape "), "landscape");
+  assert.equal(normalizeOrientationFilter("square"), "square");
+  assert.equal(normalizeOrientationFilter("panoramic"), "all");
+  assert.equal(normalizeOrientationFilter(null), "all");
+
+  assert.equal(normalizeThumbnailFitMode("fit"), "fit");
+  assert.equal(normalizeThumbnailFitMode("FIT"), "fit");
+  assert.equal(normalizeThumbnailFitMode("fill"), "fill");
+  assert.equal(normalizeThumbnailFitMode("unknown"), "fill");
+
+  assert.equal(formatOrientationLabel("portrait"), "Portrait");
+  assert.equal(formatOrientationLabel("landscape"), "Landscape");
+  assert.equal(formatOrientationLabel("square"), "Square");
+
+  const sample = [
+    { id: "p1", width: 4000, height: 6000 },
+    { id: "p2", width: 6000, height: 4000 },
+    { id: "p3", width: 2000, height: 3000 },
+    { id: "p4", width: 2048, height: 2048 },
+  ];
+
+  assert.deepEqual(countPhotosByOrientation(sample), {
+    all: 4,
+    portrait: 2,
+    landscape: 1,
+    square: 1,
+  });
+
+  assert.deepEqual(
+    filterPhotosByOrientation(sample, "portrait").map((p) => p.id),
+    ["p1", "p3"],
+  );
+  assert.deepEqual(
+    filterPhotosByOrientation(sample, "landscape").map((p) => p.id),
+    ["p2"],
+  );
+  assert.deepEqual(
+    filterPhotosByOrientation(sample, "square").map((p) => p.id),
+    ["p4"],
+  );
+  assert.deepEqual(
+    filterPhotosByOrientation(sample, "all").map((p) => p.id),
+    ["p1", "p2", "p3", "p4"],
   );
 });

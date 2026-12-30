@@ -1,6 +1,15 @@
+import {
+  normalizeOrientationFilter,
+  normalizeThumbnailFitMode,
+  THUMB_FIT_STORAGE_KEY,
+  type PhotoOrientationFilter,
+  type ThumbnailFitMode,
+} from "../lib/photo-orientation";
+
 function initGalleryBulkActions(): void {
-  const root = document.querySelector<HTMLElement>("[data-gallery-bulk-root]");
-  if (!root) return;
+  const rootEl = document.querySelector<HTMLElement>("[data-gallery-bulk-root]");
+  if (!rootEl) return;
+  const root: HTMLElement = rootEl;
 
   const galleryId = root.dataset.galleryId;
   const isDemo = root.dataset.isDemo === "1";
@@ -9,6 +18,24 @@ function initGalleryBulkActions(): void {
 
   const cards = Array.from(root.querySelectorAll<HTMLElement>("[data-photo-card]"));
   if (cards.length === 0) return;
+
+  const photoGrid = root.querySelector<HTMLElement>("[data-photo-grid]");
+  const orientationButtons = Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[data-orientation-filter]"),
+  );
+  const orientationEmpty = root.querySelector<HTMLElement>("[data-orientation-empty]");
+  const orientationEmptyText = root.querySelector<HTMLElement>(
+    "[data-orientation-empty-text]",
+  );
+  const orientationResetBtn = root.querySelector<HTMLButtonElement>(
+    "[data-orientation-reset]",
+  );
+  const fitButtons = Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[data-thumb-fit-btn]"),
+  );
+  const sceneLinks = Array.from(
+    root.querySelectorAll<HTMLAnchorElement>("[data-scene-filter-link]"),
+  );
 
   const bulkBar = root.querySelector<HTMLElement>("[data-bulk-bar]");
   const countEl = root.querySelector<HTMLElement>("[data-bulk-count]");
@@ -37,9 +64,19 @@ function initGalleryBulkActions(): void {
     orderedIds.push(id);
   }
 
+  let activeOrientation: PhotoOrientationFilter = normalizeOrientationFilter(
+    root.dataset.initialOrientation,
+  );
   const selected = new Set<string>();
-  let lastToggledIndex: number | null = null;
+  let lastToggledId: string | null = null;
   let busy = false;
+
+  function getVisibleOrderedIds(): string[] {
+    return orderedIds.filter((id) => {
+      const card = cardById.get(id);
+      return Boolean(card && !card.hidden);
+    });
+  }
 
   function showError(message: string | null): void {
     if (!errorEl) return;
@@ -73,6 +110,7 @@ function initGalleryBulkActions(): void {
   }
 
   function syncToolbar(): void {
+    const visibleIds = getVisibleOrderedIds();
     const count = selected.size;
     if (bulkBar) {
       bulkBar.hidden = count === 0;
@@ -81,12 +119,12 @@ function initGalleryBulkActions(): void {
       countEl.textContent = String(count);
     }
 
-    const allSelected = count > 0 && count === orderedIds.length;
+    const allSelected = visibleIds.length > 0 && count === visibleIds.length;
     for (const btn of selectAllButtons) {
       btn.textContent = allSelected
-        ? `All selected (${orderedIds.length})`
-        : `Select all (${orderedIds.length})`;
-      btn.disabled = busy || allSelected;
+        ? `All selected (${visibleIds.length})`
+        : `Select all (${visibleIds.length})`;
+      btn.disabled = busy || visibleIds.length === 0 || allSelected;
     }
 
     const disableActions = busy || isDemo || count === 0;
@@ -99,18 +137,122 @@ function initGalleryBulkActions(): void {
     if (listSelect) listSelect.disabled = busy || isDemo;
   }
 
-  function toggleSelectionAt(index: number, shiftKey: boolean, explicitState?: boolean): void {
+  function applyThumbFit(mode: ThumbnailFitMode, persist = true): void {
+    if (photoGrid) {
+      photoGrid.dataset.thumbFit = mode;
+    }
+    for (const btn of fitButtons) {
+      const active = btn.dataset.thumbFitBtn === mode;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.classList.toggle("bg-[var(--color-ink)]", active);
+      btn.classList.toggle("text-[var(--color-paper)]", active);
+      btn.classList.toggle("text-[var(--color-ink-muted)]", !active);
+      btn.classList.toggle("hover:text-[var(--color-ink)]", !active);
+    }
+    if (persist) {
+      try {
+        window.localStorage.setItem(THUMB_FIT_STORAGE_KEY, mode);
+      } catch {
+        // Ignore storage restrictions (e.g. private browsing).
+      }
+    }
+  }
+
+  function applyOrientationFilter(
+    next: PhotoOrientationFilter,
+    syncUrl = true,
+  ): void {
+    activeOrientation = next;
+
+    for (const btn of orientationButtons) {
+      const active = btn.dataset.orientationFilter === next;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.classList.toggle("border-[var(--color-ink)]", active);
+      btn.classList.toggle("bg-[var(--color-ink)]", active);
+      btn.classList.toggle("text-[var(--color-paper)]", active);
+      btn.classList.toggle("border-[var(--color-line)]", !active);
+      btn.classList.toggle("bg-white", !active);
+      btn.classList.toggle("text-[var(--color-ink-muted)]", !active);
+      btn.classList.toggle("hover:text-[var(--color-ink)]", !active);
+    }
+
+    let visibleCount = 0;
+    for (const id of orderedIds) {
+      const card = cardById.get(id);
+      if (!card) continue;
+      const matches = next === "all" || card.dataset.orientation === next;
+      card.hidden = !matches;
+      if (matches) {
+        visibleCount += 1;
+      } else if (selected.delete(id)) {
+        syncCardVisual(id);
+      }
+    }
+
+    if (lastToggledId && cardById.get(lastToggledId)?.hidden) {
+      lastToggledId = null;
+    }
+
+    if (orientationEmpty) {
+      orientationEmpty.hidden = visibleCount > 0;
+    }
+    if (orientationEmptyText) {
+      orientationEmptyText.textContent =
+        next === "all"
+          ? "No photos in this view."
+          : `No ${next} photos in this view.`;
+    }
+
+    if (syncUrl) {
+      const url = new URL(window.location.href);
+      if (next === "all") {
+        url.searchParams.delete("orientation");
+      } else {
+        url.searchParams.set("orientation", next);
+      }
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+
+      const currentPathWithQuery = url.pathname + url.search;
+      for (const input of root.querySelectorAll<HTMLInputElement>(
+        'input[name="returnTo"]',
+      )) {
+        input.value = currentPathWithQuery;
+      }
+
+      for (const link of sceneLinks) {
+        const sceneVal = link.dataset.sceneFilterLink || "all";
+        const nextParams = new URLSearchParams();
+        if (sceneVal !== "all") nextParams.set("scene", sceneVal);
+        if (next !== "all") nextParams.set("orientation", next);
+        const qs = nextParams.toString();
+        link.href = qs
+          ? `/app/galleries/${galleryId}?${qs}`
+          : `/app/galleries/${galleryId}`;
+      }
+    }
+
+    syncToolbar();
+  }
+
+  function toggleSelectionById(
+    photoId: string,
+    shiftKey: boolean,
+    explicitState?: boolean,
+  ): void {
     if (busy) return;
-    const id = orderedIds[index];
-    if (!id) return;
+    const visibleIds = getVisibleOrderedIds();
+    const visibleIndex = visibleIds.indexOf(photoId);
+    if (visibleIndex === -1) return;
 
-    const nextSelected = explicitState !== undefined ? explicitState : !selected.has(id);
+    const nextSelected =
+      explicitState !== undefined ? explicitState : !selected.has(photoId);
 
-    if (shiftKey && lastToggledIndex !== null) {
-      const start = Math.min(lastToggledIndex, index);
-      const end = Math.max(lastToggledIndex, index);
+    const anchorIndex = lastToggledId ? visibleIds.indexOf(lastToggledId) : -1;
+    if (shiftKey && anchorIndex !== -1) {
+      const start = Math.min(anchorIndex, visibleIndex);
+      const end = Math.max(anchorIndex, visibleIndex);
       for (let i = start; i <= end; i += 1) {
-        const rangeId = orderedIds[i]!;
+        const rangeId = visibleIds[i]!;
         if (nextSelected) {
           selected.add(rangeId);
         } else {
@@ -120,25 +262,27 @@ function initGalleryBulkActions(): void {
       }
     } else {
       if (nextSelected) {
-        selected.add(id);
+        selected.add(photoId);
       } else {
-        selected.delete(id);
+        selected.delete(photoId);
       }
-      syncCardVisual(id);
+      syncCardVisual(photoId);
     }
 
-    lastToggledIndex = index;
+    lastToggledId = photoId;
     showError(null);
     syncToolbar();
   }
 
-  cards.forEach((card, index) => {
+  for (const card of cards) {
+    const photoId = card.dataset.photoId;
+    if (!photoId) continue;
     const checkbox = card.querySelector<HTMLInputElement>("[data-photo-checkbox]");
     const selectArea = card.querySelector<HTMLElement>("[data-photo-select-area]");
 
     checkbox?.addEventListener("click", (e) => {
       e.stopPropagation();
-      toggleSelectionAt(index, (e as MouseEvent).shiftKey, checkbox.checked);
+      toggleSelectionById(photoId, (e as MouseEvent).shiftKey, checkbox.checked);
     });
 
     selectArea?.addEventListener("click", (e) => {
@@ -147,14 +291,32 @@ function initGalleryBulkActions(): void {
         return;
       }
       e.preventDefault();
-      toggleSelectionAt(index, (e as MouseEvent).shiftKey);
+      toggleSelectionById(photoId, (e as MouseEvent).shiftKey);
     });
+  }
+
+  for (const btn of orientationButtons) {
+    btn.addEventListener("click", () => {
+      const next = normalizeOrientationFilter(btn.dataset.orientationFilter);
+      applyOrientationFilter(next, true);
+    });
+  }
+
+  orientationResetBtn?.addEventListener("click", () => {
+    applyOrientationFilter("all", true);
   });
+
+  for (const btn of fitButtons) {
+    btn.addEventListener("click", () => {
+      const mode = normalizeThumbnailFitMode(btn.dataset.thumbFitBtn);
+      applyThumbFit(mode, true);
+    });
+  }
 
   for (const btn of selectAllButtons) {
     btn.addEventListener("click", () => {
       if (busy) return;
-      for (const id of orderedIds) {
+      for (const id of getVisibleOrderedIds()) {
         selected.add(id);
         syncCardVisual(id);
       }
@@ -166,7 +328,7 @@ function initGalleryBulkActions(): void {
   clearBtn?.addEventListener("click", () => {
     if (busy) return;
     selected.clear();
-    lastToggledIndex = null;
+    lastToggledId = null;
     for (const id of orderedIds) {
       syncCardVisual(id);
     }
@@ -179,7 +341,7 @@ function initGalleryBulkActions(): void {
     const tag = (document.activeElement as HTMLElement | null)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     selected.clear();
-    lastToggledIndex = null;
+    lastToggledId = null;
     for (const id of orderedIds) {
       syncCardVisual(id);
     }
@@ -273,7 +435,16 @@ function initGalleryBulkActions(): void {
     void runBulkAction({ action: "delete", photoIds });
   });
 
-  syncToolbar();
+  let savedFit: ThumbnailFitMode = "fill";
+  try {
+    savedFit = normalizeThumbnailFitMode(
+      window.localStorage.getItem(THUMB_FIT_STORAGE_KEY),
+    );
+  } catch {
+    savedFit = "fill";
+  }
+  applyThumbFit(savedFit, false);
+  applyOrientationFilter(activeOrientation, false);
 }
 
 initGalleryBulkActions();
