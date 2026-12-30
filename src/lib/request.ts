@@ -10,10 +10,26 @@ import { ensureStudioForUser } from "./studio";
 
 type Ctx = APIContext | AstroGlobal;
 
+export type R2ObjectBodyLike = {
+  body: ReadableStream<Uint8Array> | null;
+  size: number;
+  etag?: string;
+  httpMetadata?: {
+    contentType?: string;
+  };
+};
+
 export type R2BucketLike = {
-  get(key: string): Promise<unknown>;
-  put(key: string, value: unknown, options?: Record<string, unknown>): Promise<unknown>;
-  head(key: string): Promise<unknown>;
+  get(key: string): Promise<R2ObjectBodyLike | null>;
+  put(
+    key: string,
+    value: ReadableStream<Uint8Array> | ArrayBuffer | ArrayBufferView | string | Blob | null,
+    options?: {
+      httpMetadata?: { contentType?: string; cacheControl?: string };
+      storageClass?: "Standard" | "InfrequentAccess";
+    },
+  ): Promise<unknown>;
+  head(key: string): Promise<{ size: number; etag?: string } | null>;
   delete(keys: string | string[]): Promise<void>;
 };
 

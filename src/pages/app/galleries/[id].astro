@@ -1,0 +1,632 @@
+---
+import { and, asc, eq } from "drizzle-orm";
+import Icon from "../../../components/Icon.astro";
+import { galleries, photos, scenes } from "../../../db/schema";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { resolveCrmWebhookConfig } from "../../../lib/crm-webhook";
+import { isDemoUserEmail } from "../../../lib/env";
+import { formatBytes } from "../../../lib/galleries";
+import { resolveError, resolveNotice } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { resolveStudioName } from "../../../lib/studio";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, studio, env, user } = auth;
+const galleryId = Astro.params.id?.trim();
+if (!galleryId) return Astro.redirect("/app?error=gallery_not_found");
+
+const gallery = await db.query.galleries.findFirst({
+  where: and(eq(galleries.id, galleryId), eq(galleries.studioId, studio.id)),
+});
+if (!gallery) return Astro.redirect("/app?error=gallery_not_found");
+
+const [galleryScenes, galleryPhotos, crmConfig] = await Promise.all([
+  db
+    .select()
+    .from(scenes)
+    .where(eq(scenes.galleryId, gallery.id))
+    .orderBy(asc(scenes.sortOrder), asc(scenes.createdAt)),
+  db
+    .select()
+    .from(photos)
+    .where(eq(photos.galleryId, gallery.id))
+    .orderBy(asc(photos.sortOrder), asc(photos.createdAt)),
+  resolveCrmWebhookConfig(studio, env),
+]);
+
+// Read and immediately consume the one-time private Client Link flash cookie if present.
+const flashCookieName = `pg_client_link_${gallery.id}`;
+const freshClientLink = Astro.cookies.get(flashCookieName)?.value ?? null;
+if (freshClientLink) {
+  Astro.cookies.delete(flashCookieName, { path: `/app/galleries/${gallery.id}` });
+}
+
+const activeSceneFilter = Astro.url.searchParams.get("scene")?.trim() || "all";
+const visiblePhotos =
+  activeSceneFilter === "all"
+    ? galleryPhotos
+    : activeSceneFilter === "unassigned"
+      ? galleryPhotos.filter((p) => !p.sceneId)
+      : galleryPhotos.filter((p) => p.sceneId === activeSceneFilter);
+
+const totalBytes = galleryPhotos.reduce(
+  (sum, p) => sum + p.fullBytes + p.webBytes + p.thumbBytes,
+  0,
+);
+const guestUrl = new URL(
+  `/g/${encodeURIComponent(gallery.slug)}`,
+  env.APP_URL,
+).toString();
+const studioName = resolveStudioName(studio);
+const isDemo = isDemoUserEmail(user.email, env);
+const error = resolveError(Astro.url.searchParams.get("error"));
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+
+const eventDateValue = gallery.eventDate
+  ? gallery.eventDate.toISOString().slice(0, 10)
+  : "";
+const expiresAtValue = gallery.expiresAt
+  ? gallery.expiresAt.toISOString().slice(0, 10)
+  : "";
+const currentPathWithQuery = Astro.url.pathname + Astro.url.search;
+
+function statusPillClasses(status: "draft" | "active" | "archived") {
+  if (status === "active") return "bg-teal-100 text-teal-900";
+  if (status === "archived") return "bg-stone-200 text-stone-700";
+  return "bg-amber-100 text-amber-900";
+}
+---
+
+<AppLayout title={gallery.title} studioName={studioName}>
+  <a href="/app" class="text-sm font-semibold text-[var(--color-accent)] hover:underline">
+    ← All galleries
+  </a>
+
+  <div class="mt-2 flex flex-wrap items-start justify-between gap-4">
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="page-title">{gallery.title}</h1>
+        <span class:list={["status-pill", statusPillClasses(gallery.status)]}>
+          {gallery.status}
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        /g/{gallery.slug} · {galleryPhotos.length.toLocaleString()} photos ·{" "}
+        {formatBytes(totalBytes)} ·{" "}
+        {gallery.privacyMode === "private"
+          ? "Private (Client-only)"
+          : gallery.privacyMode === "password"
+            ? "Password protected"
+            : "Standard"}
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        class="btn btn-secondary text-sm"
+        data-copy-text={guestUrl}
+      >
+        Copy Guest Link
+      </button>
+      <form method="POST" action={`/api/galleries/${gallery.id}/rotate-client-link`}>
+        <button type="submit" class="btn btn-secondary text-sm" disabled={isDemo}>
+          Generate Client Link
+        </button>
+      </form>
+    </div>
+  </div>
+
+  {
+    notice && (
+      <p class="mt-5 rounded-lg bg-teal-50 px-4 py-2.5 text-sm text-teal-900" role="status">
+        {notice}
+      </p>
+    )
+  }
+
+  {
+    error && (
+      <p class="mt-5 rounded-lg bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+        {error}
+      </p>
+    )
+  }
+
+  {
+    freshClientLink && (
+      <div class="mt-5 rounded-xl border border-teal-700/25 bg-teal-50/80 p-4">
+        <p class="text-sm font-semibold text-teal-950">
+          Private Client Link (shown once — copy now)
+        </p>
+        <p class="mt-1 text-xs text-teal-900/80">
+          Send this link only to the couple/client. It grants Client privileges (hiding photos &amp; full-res access) via an HttpOnly cookie, then redirects to the clean Guest URL so sharing their address bar stays safe.
+        </p>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <code class="flex-1 truncate rounded-md border border-teal-700/20 bg-white px-3 py-2 text-xs text-stone-800">
+            {freshClientLink}
+          </code>
+          <button
+            type="button"
+            class="btn btn-primary text-sm"
+            data-copy-text={freshClientLink}
+          >
+            Copy Client Link
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  <!-- Browser Folder & File Uploader -->
+  <section
+    class="panel mt-6"
+    data-gallery-uploader
+    data-gallery-id={gallery.id}
+  >
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-display text-lg font-semibold">Upload photos</h2>
+        <p class="text-sm text-[var(--color-ink-muted)]">
+          Drop individual JPEGs or an entire Lightroom export folder — subfolders become Scenes automatically. Generates 600px WebP thumbnails, 2048px web JPEGs, and CRC-32 hashes locally before uploading to R2.
+        </p>
+      </div>
+
+      <div class="field min-w-[12rem]">
+        <label for="upload-scene-select">Target scene (for loose files)</label>
+        <select id="upload-scene-select" data-scene-select>
+          {galleryScenes.map((scene) => (
+            <option value={scene.id}>{scene.name}</option>
+          ))}
+          <option value="">Unassigned</option>
+        </select>
+      </div>
+    </div>
+
+    <div
+      data-dropzone
+      class="mt-4 rounded-xl border-2 border-dashed border-[var(--color-line)] bg-white/70 px-6 py-8 text-center transition"
+    >
+      <Icon name="images" class="mx-auto size-8 text-[var(--color-ink-muted)]" />
+      <p class="mt-2 font-semibold">
+        Drag &amp; drop photos or folders here
+      </p>
+      <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+        JPEG, PNG, or WebP · For 500+ photo migrations from disk, you can also run <code>node scripts/upload-gallery.mjs</code>.
+      </p>
+
+      <div class="mt-4 flex flex-wrap justify-center gap-2.5">
+        <label class="btn btn-primary text-sm">
+          Choose files
+          <input
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp"
+            class="sr-only"
+            data-file-input
+            disabled={isDemo}
+          />
+        </label>
+        <label class="btn btn-secondary text-sm">
+          Choose folder
+          <input
+            type="file"
+            multiple
+            class="sr-only"
+            data-folder-input
+            disabled={isDemo}
+          />
+        </label>
+      </div>
+    </div>
+
+    <div data-upload-status hidden class="mt-4">
+      <p data-upload-text class="text-sm font-medium text-[var(--color-ink)]"></p>
+      <div class="mt-2 h-2 overflow-hidden rounded-full bg-stone-200">
+        <div
+          data-upload-bar
+          class="h-full bg-[var(--color-accent)] transition-all duration-150"
+          style="width: 0%"
+        ></div>
+      </div>
+    </div>
+
+    <p
+      data-upload-error
+      hidden
+      class="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800"
+    ></p>
+  </section>
+
+  <!-- Scenes & Photos -->
+  <section class="mt-8">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="font-display text-xl font-semibold">
+        Photos &amp; scenes
+      </h2>
+
+      <form
+        method="POST"
+        action={`/api/galleries/${gallery.id}/scenes`}
+        class="flex items-center gap-2"
+      >
+        <input type="hidden" name="action" value="create" />
+        <input
+          type="text"
+          name="name"
+          required
+          placeholder="New scene name (e.g. Ceremony)"
+          class="rounded-lg border border-[var(--color-line)] bg-white px-3 py-1.5 text-sm"
+          disabled={isDemo}
+        />
+        <button type="submit" class="btn btn-secondary py-1.5 text-sm" disabled={isDemo}>
+          Add scene
+        </button>
+      </form>
+    </div>
+
+    <div class="mt-4 flex flex-wrap items-center gap-2">
+      <a
+        href={`/app/galleries/${gallery.id}`}
+        class:list={[
+          "rounded-lg border px-3 py-1.5 text-sm font-semibold transition",
+          activeSceneFilter === "all"
+            ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
+            : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+        ]}
+      >
+        All ({galleryPhotos.length})
+      </a>
+      {galleryScenes.map((scene) => {
+        const count = galleryPhotos.filter((p) => p.sceneId === scene.id).length;
+        return (
+          <a
+            href={`/app/galleries/${gallery.id}?scene=${encodeURIComponent(scene.id)}`}
+            class:list={[
+              "rounded-lg border px-3 py-1.5 text-sm font-semibold transition",
+              activeSceneFilter === scene.id
+                ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
+                : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+            ]}
+          >
+            {scene.name} ({count})
+          </a>
+        );
+      })}
+    </div>
+
+    {
+      visiblePhotos.length === 0 ? (
+        <div class="panel mt-4 py-10 text-center text-sm text-[var(--color-ink-muted)]">
+          No photos in this view yet. Drop files above to start uploading.
+        </div>
+      ) : (
+        <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {visiblePhotos.map((photo) => {
+            const isCover = gallery.coverPhotoId === photo.id;
+            return (
+              <div
+                class:list={[
+                  "overflow-hidden rounded-xl border bg-white",
+                  isCover
+                    ? "border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/25"
+                    : "border-[var(--color-line)]",
+                  photo.hiddenByPhotographer && "opacity-55",
+                ]}
+              >
+                <div class="relative aspect-[4/3] bg-stone-100">
+                  <img
+                    src={`/media/${gallery.id}/${photo.id}/thumb`}
+                    alt={photo.altText ?? photo.filename}
+                    class="h-full w-full object-cover"
+                    loading="lazy"
+                  />
+                  {isCover && (
+                    <span class="absolute left-2 top-2 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                      Cover
+                    </span>
+                  )}
+                  {(photo.hiddenByPhotographer || photo.hiddenByClient) && (
+                    <span class="absolute right-2 top-2 rounded-full bg-stone-900/80 px-2 py-0.5 text-[11px] font-semibold text-white">
+                      {photo.hiddenByPhotographer ? "Hidden (Admin)" : "Hidden (Client)"}
+                    </span>
+                  )}
+                </div>
+
+                <div class="p-2.5">
+                  <p class="truncate text-xs font-semibold" title={photo.filename}>
+                    {photo.filename}
+                  </p>
+                  <p class="text-[11px] text-[var(--color-ink-muted)]">
+                    {photo.width}×{photo.height} · {formatBytes(photo.fullBytes)}
+                  </p>
+
+                  <div class="mt-2 flex flex-wrap gap-1.5">
+                    {!isCover && (
+                      <form
+                        method="POST"
+                        action={`/api/galleries/${gallery.id}/photos/${photo.id}`}
+                      >
+                        <input type="hidden" name="action" value="set_cover" />
+                        <input type="hidden" name="returnTo" value={currentPathWithQuery} />
+                        <button
+                          type="submit"
+                          class="rounded border border-[var(--color-line)] px-2 py-0.5 text-[11px] font-semibold hover:border-[var(--color-accent)]"
+                          disabled={isDemo}
+                        >
+                          Set cover
+                        </button>
+                      </form>
+                    )}
+
+                    <form
+                      method="POST"
+                      action={`/api/galleries/${gallery.id}/photos/${photo.id}`}
+                    >
+                      <input type="hidden" name="action" value="toggle_hide" />
+                      <input type="hidden" name="returnTo" value={currentPathWithQuery} />
+                      <button
+                        type="submit"
+                        class="rounded border border-[var(--color-line)] px-2 py-0.5 text-[11px] font-semibold hover:border-stone-500"
+                        disabled={isDemo}
+                      >
+                        {photo.hiddenByPhotographer ? "Unhide" : "Hide"}
+                      </button>
+                    </form>
+
+                    <form
+                      method="POST"
+                      action={`/api/galleries/${gallery.id}/photos/${photo.id}`}
+                    >
+                      <input type="hidden" name="action" value="delete" />
+                      <input type="hidden" name="returnTo" value={currentPathWithQuery} />
+                      <button
+                        type="submit"
+                        class="rounded border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                        disabled={isDemo}
+                      >
+                        Delete
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )
+    }
+  </section>
+
+  <!-- Settings + CRM Delivery -->
+  <div class="mt-10 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+    <form
+      class="panel grid gap-4"
+      method="POST"
+      action={`/api/galleries/${gallery.id}/update`}
+    >
+      <h2 class="font-display text-lg font-semibold">Gallery settings &amp; privacy</h2>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div class="field">
+          <label for="title">Title</label>
+          <input id="title" name="title" type="text" required value={gallery.title} />
+        </div>
+        <div class="field">
+          <label for="status">Status</label>
+          <select id="status" name="status">
+            <option value="draft" selected={gallery.status === "draft"}>Draft (Admin only)</option>
+            <option value="active" selected={gallery.status === "active"}>Active (Live)</option>
+            <option value="archived" selected={gallery.status === "archived"}>Archived</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-3">
+        <div class="field">
+          <label for="eventDate">Event date</label>
+          <input id="eventDate" name="eventDate" type="date" value={eventDateValue} />
+        </div>
+        <div class="field">
+          <label for="location">Location</label>
+          <input id="location" name="location" type="text" value={gallery.location ?? ""} />
+        </div>
+        <div class="field">
+          <label for="expiresAt">Archive after</label>
+          <input id="expiresAt" name="expiresAt" type="date" value={expiresAtValue} />
+        </div>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div class="field">
+          <label for="clientName">Client name</label>
+          <input id="clientName" name="clientName" type="text" value={gallery.clientName ?? ""} />
+        </div>
+        <div class="field">
+          <label for="clientEmail">Client email</label>
+          <input id="clientEmail" name="clientEmail" type="email" value={gallery.clientEmail ?? ""} />
+        </div>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-3">
+        <div class="field">
+          <label for="privacyMode">Privacy mode</label>
+          <select id="privacyMode" name="privacyMode">
+            <option value="standard" selected={gallery.privacyMode === "standard"}>
+              Standard (Link + Email)
+            </option>
+            <option value="password" selected={gallery.privacyMode === "password"}>
+              Password Protected
+            </option>
+            <option value="private" selected={gallery.privacyMode === "private"}>
+              Private / Client-Only (Boudoir)
+            </option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="theme">Surface theme</label>
+          <select id="theme" name="theme">
+            <option value="light" selected={gallery.theme === "light"}>Light</option>
+            <option value="dark" selected={gallery.theme === "dark"}>Dark</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="crmJobId">CRM Job ID</label>
+          <input id="crmJobId" name="crmJobId" type="text" value={gallery.crmJobId ?? ""} />
+        </div>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div class="field">
+          <label for="galleryPassword">
+            Gallery password {gallery.galleryPasswordHash ? "(set — enter new to replace)" : "(optional)"}
+          </label>
+          <input id="galleryPassword" name="galleryPassword" type="text" placeholder="Leave blank to keep current" />
+          {gallery.galleryPasswordHash && (
+            <label class="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
+              <input type="checkbox" name="clearGalleryPassword" />
+              Remove gallery password
+            </label>
+          )}
+        </div>
+        <div class="field">
+          <label for="downloadPin">
+            Download PIN {gallery.downloadPinHash ? "(set — enter new to replace)" : "(optional)"}
+          </label>
+          <input id="downloadPin" name="downloadPin" type="text" placeholder="Leave blank to keep current" />
+          {gallery.downloadPinHash && (
+            <label class="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
+              <input type="checkbox" name="clearDownloadPin" />
+              Remove download PIN
+            </label>
+          )}
+        </div>
+      </div>
+
+      <div class="grid gap-2 text-sm">
+        <label class="flex items-center gap-2">
+          <input type="checkbox" name="requireGuestEmail" checked={gallery.requireGuestEmail} />
+          Ask guests for email before viewing (Standard / Password modes)
+        </label>
+        <label class="flex items-center gap-2">
+          <input type="checkbox" name="clientCanHidePhotos" checked={gallery.clientCanHidePhotos} />
+          Allow Client tier to hide individual photos from Guests
+        </label>
+        <label class="flex items-center gap-2">
+          <input type="checkbox" name="allowWebDownload" checked={gallery.allowWebDownload} />
+          Allow Web-Size downloads (2048px)
+        </label>
+        <label class="flex items-center gap-2">
+          <input type="checkbox" name="allowFullResDownload" checked={gallery.allowFullResDownload} />
+          Allow Full-Resolution downloads
+        </label>
+      </div>
+
+      <div>
+        <button type="submit" class="btn btn-primary" disabled={isDemo}>
+          Save gallery settings
+        </button>
+      </div>
+    </form>
+
+    <div class="grid gap-6">
+      <section class="panel grid gap-3">
+        <h2 class="font-display text-lg font-semibold">Deliver to photographer-crm</h2>
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Pushes this gallery's URL, expiration date, and optional password/PIN to your CRM client portal via <code>POST /api/webhooks/gallery</code>.
+        </p>
+
+        {
+          !crmConfig ? (
+            <a href="/app/settings" class="btn btn-secondary text-sm">
+              Connect CRM webhook in Settings
+            </a>
+          ) : (
+            <form
+              method="POST"
+              action={`/api/galleries/${gallery.id}/deliver-crm`}
+              class="grid gap-3"
+            >
+              <div class="field">
+                <label for="crm-message">Personal note (optional)</label>
+                <textarea
+                  id="crm-message"
+                  name="message"
+                  rows="2"
+                  placeholder="Your full gallery is ready!"
+                />
+              </div>
+
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div class="field">
+                  <label for="crm-password">Password to include</label>
+                  <input id="crm-password" name="password" type="text" placeholder="Optional" />
+                </div>
+                <div class="field">
+                  <label for="crm-pin">PIN to include</label>
+                  <input id="crm-pin" name="downloadPin" type="text" placeholder="Optional" />
+                </div>
+              </div>
+
+              <div class="grid gap-1.5 text-xs">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" name="notify" checked />
+                  Send CRM delivery email / SMS now
+                </label>
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" name="requireFullPayment" />
+                  Lock gallery link in CRM until paid in full
+                </label>
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" name="markCompleted" />
+                  Mark booked CRM job as completed
+                </label>
+              </div>
+
+              {gallery.crmDeliveredAt && (
+                <p class="text-xs text-teal-800">
+                  Last delivered to CRM:{" "}
+                  {new Intl.DateTimeFormat("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  }).format(gallery.crmDeliveredAt)}
+                </p>
+              )}
+
+              <button type="submit" class="btn btn-primary text-sm" disabled={isDemo}>
+                Publish &amp; Deliver to CRM
+              </button>
+            </form>
+          )
+        }
+      </section>
+
+      <section class="panel border-rose-200/80">
+        <h2 class="font-display text-base font-semibold text-rose-900">Danger zone</h2>
+        <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
+          Permanently deletes this gallery, its metadata, and all stored photo variants from R2.
+        </p>
+        <form
+          method="POST"
+          action={`/api/galleries/${gallery.id}/delete`}
+          class="mt-3"
+        >
+          <button
+            type="submit"
+            class="btn w-full border border-rose-300 bg-rose-50 text-sm text-rose-800 hover:bg-rose-100"
+            disabled={isDemo}
+          >
+            Delete gallery permanently
+          </button>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    import "../../../scripts/gallery-uploader.ts";
+  </script>
+</AppLayout>
