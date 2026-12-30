@@ -607,11 +607,39 @@ const builderState = {
 
       <!-- Right: Sticky Gallery Photo Picker Drawer -->
       <aside class="panel grid gap-3 xl:sticky xl:top-6">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="font-display text-base font-semibold">Gallery photo picker</h2>
-          <span data-picker-count class="text-xs text-[var(--color-ink-muted)]">
-            {initialPickerPhotos.length} photos
-          </span>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-baseline gap-2">
+            <h2 class="font-display text-base font-semibold">Gallery photo picker</h2>
+            <span data-picker-count class="text-xs text-[var(--color-ink-muted)]">
+              {initialPickerPhotos.length} photos
+            </span>
+          </div>
+          <div
+            class="inline-flex items-center rounded-md border border-[var(--color-line)] bg-white p-0.5 text-[11px]"
+            role="group"
+            aria-label="Picker thumbnail crop mode"
+          >
+            <button
+              type="button"
+              data-picker-fit-btn="fill"
+              aria-pressed="true"
+              title="Fill uniform tiles (cropped)"
+              class="inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-semibold bg-[var(--color-ink)] text-[var(--color-paper)] transition"
+            >
+              <Icon name="frame-fill" class="size-3" />
+              Fill
+            </button>
+            <button
+              type="button"
+              data-picker-fit-btn="fit"
+              aria-pressed="false"
+              title="Fit full aspect ratio inside uniform tiles"
+              class="inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-semibold text-[var(--color-ink-muted)] transition hover:text-[var(--color-ink)]"
+            >
+              <Icon name="frame-fit" class="size-3" />
+              Fit
+            </button>
+          </div>
         </div>
 
         <div data-picker-target></div>
@@ -667,7 +695,15 @@ const builderState = {
         <div data-picker-scenes class="flex flex-wrap gap-1.5"></div>
 
         <div
+          data-picker-orientations
+          class="flex flex-wrap gap-1.5"
+          role="group"
+          aria-label="Filter picker photos by orientation"
+        ></div>
+
+        <div
           data-picker-grid
+          data-thumb-fit="fill"
           class="grid max-h-[34rem] grid-cols-2 gap-1.5 overflow-y-auto pr-1"
         ></div>
       </aside>
