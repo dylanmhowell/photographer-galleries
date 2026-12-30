@@ -13,11 +13,29 @@ const ERRORS: Record<string, string> = {
   invalid_logo_url: "Studio logo URL must be a valid public https:// URL.",
   invalid_webhook_url: "CRM webhook URL must be a valid public https:// URL.",
   invalid_timezone: "Please choose a valid IANA timezone (e.g. America/Denver).",
+  invalid_gallery: "Please check the gallery fields and try again.",
+  gallery_not_found: "Gallery not found.",
+  demo_readonly:
+    "Demo mode is read-only for uploads, deletions, and external CRM webhooks.",
+  crm_not_configured:
+    "Configure your photographer-crm webhook URL and secret in Studio & Branding first.",
+  crm_missing_match:
+    "Add a Client Email or CRM Job ID on this gallery so photographer-crm can match the job.",
+  crm_delivery_failed: "Could not deliver gallery to photographer-crm.",
 };
 
 const NOTICES: Record<string, string> = {
   signed_out: "You have been signed out.",
   settings_saved: "Studio settings and branding saved.",
+  gallery_created: "Gallery created. Drop your photos or folders below to upload.",
+  gallery_saved: "Gallery settings updated.",
+  gallery_deleted: "Gallery deleted.",
+  client_link_rotated:
+    "New private Client Link generated — copy it now; the previous link no longer works.",
+  crm_delivered: "Gallery delivered to photographer-crm client portal.",
+  scene_added: "Scene added.",
+  scene_updated: "Scene updated.",
+  scene_deleted: "Scene deleted.",
 };
 
 export function resolveError(code: string | null): string | null {

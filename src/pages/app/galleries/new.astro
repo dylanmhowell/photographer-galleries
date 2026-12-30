@@ -1,0 +1,186 @@
+---
+import AppLayout from "../../../layouts/AppLayout.astro";
+import { addMonths } from "../../../lib/galleries";
+import { resolveError } from "../../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import { resolveStudioName } from "../../../lib/studio";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { studio } = auth;
+const studioName = resolveStudioName(studio);
+const defaultExpiry = addMonths(new Date(), studio.defaultExpiryMonths)
+  .toISOString()
+  .slice(0, 10);
+const error = resolveError(Astro.url.searchParams.get("error"));
+---
+
+<AppLayout title="New Gallery" studioName={studioName}>
+  <div class="max-w-2xl">
+    <a href="/app" class="text-sm font-semibold text-[var(--color-accent)] hover:underline">
+      ← Back to galleries
+    </a>
+    <h1 class="page-title mt-2">New gallery</h1>
+    <p class="page-lede">
+      Set up the basics and privacy level now. You'll upload photos and scenes on the next screen.
+    </p>
+
+    {
+      error && (
+        <p class="mt-5 rounded-lg bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+          {error}
+        </p>
+      )
+    }
+
+    <form class="mt-6 grid gap-6" method="POST" action="/api/galleries">
+      <section class="panel grid gap-4">
+        <h2 class="font-display text-lg font-semibold">Event details</h2>
+
+        <div class="field">
+          <label for="title">Gallery title</label>
+          <input
+            id="title"
+            name="title"
+            type="text"
+            required
+            placeholder="Hannah & Devon — Payette Lake Wedding"
+          />
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="field">
+            <label for="slug">URL slug (optional — auto-generated)</label>
+            <input
+              id="slug"
+              name="slug"
+              type="text"
+              placeholder="hannah-and-devon"
+            />
+          </div>
+          <div class="field">
+            <label for="eventDate">Event date</label>
+            <input id="eventDate" name="eventDate" type="date" />
+          </div>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="field">
+            <label for="location">Location (optional)</label>
+            <input id="location" name="location" type="text" placeholder="McCall, Idaho" />
+          </div>
+          <div class="field">
+            <label for="subtitle">Subtitle (optional)</label>
+            <input id="subtitle" name="subtitle" type="text" placeholder="Fall Wedding" />
+          </div>
+        </div>
+      </section>
+
+      <section class="panel grid gap-4">
+        <div>
+          <h2 class="font-display text-lg font-semibold">Client &amp; CRM link</h2>
+          <p class="text-sm text-[var(--color-ink-muted)]">
+            Used for Private/Boudoir email OTP verification and matching the job in <code>photographer-crm</code>.
+          </p>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="field">
+            <label for="clientName">Client name</label>
+            <input id="clientName" name="clientName" type="text" placeholder="Hannah & Devon" />
+          </div>
+          <div class="field">
+            <label for="clientEmail">Client email</label>
+            <input
+              id="clientEmail"
+              name="clientEmail"
+              type="email"
+              placeholder="hannah@example.com"
+            />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="crmJobId">CRM Job ID (optional — falls back to client email)</label>
+          <input id="crmJobId" name="crmJobId" type="text" placeholder="Leave blank to match by email" />
+        </div>
+      </section>
+
+      <section class="panel grid gap-4">
+        <div>
+          <h2 class="font-display text-lg font-semibold">Privacy &amp; lifecycle</h2>
+          <p class="text-sm text-[var(--color-ink-muted)]">
+            All photos are stored in a private R2 bucket and served only after verifying the visitor's session.
+          </p>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="field">
+            <label for="privacyMode">Privacy level</label>
+            <select id="privacyMode" name="privacyMode">
+              <option value="standard" selected={studio.defaultPrivacyMode === "standard"}>
+                Standard (Link + Guest Email)
+              </option>
+              <option value="password" selected={studio.defaultPrivacyMode === "password"}>
+                Password Protected
+              </option>
+              <option value="private" selected={studio.defaultPrivacyMode === "private"}>
+                Private / Client-Only (Boudoir)
+              </option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="theme">Surface theme</label>
+            <select id="theme" name="theme">
+              <option value="light" selected={studio.defaultGalleryTheme === "light"}>
+                Light (editorial)
+              </option>
+              <option value="dark" selected={studio.defaultGalleryTheme === "dark"}>
+                Dark (moody)
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-3">
+          <div class="field">
+            <label for="galleryPassword">Gallery password (optional)</label>
+            <input id="galleryPassword" name="galleryPassword" type="text" placeholder="Leave blank if open" />
+          </div>
+          <div class="field">
+            <label for="downloadPin">Download PIN (optional)</label>
+            <input id="downloadPin" name="downloadPin" type="text" placeholder="e.g. 4821" />
+          </div>
+          <div class="field">
+            <label for="expiresAt">Archive after</label>
+            <input id="expiresAt" name="expiresAt" type="date" value={defaultExpiry} />
+          </div>
+        </div>
+
+        <label class="flex items-start gap-2.5 text-sm">
+          <input
+            type="checkbox"
+            name="requireGuestEmail"
+            class="mt-1"
+            checked={studio.defaultRequireGuestEmail}
+          />
+          <span>
+            <strong class="font-semibold">Ask guests for their email before viewing</strong>
+            <span class="block text-xs text-[var(--color-ink-muted)]">
+              Ignored on Private / Client-Only galleries (guests are disabled completely).
+            </span>
+          </span>
+        </label>
+      </section>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <button class="btn btn-primary" type="submit">
+          Create gallery
+        </button>
+        <a href="/app" class="btn btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</AppLayout>
