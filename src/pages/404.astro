@@ -1,0 +1,24 @@
+---
+import PublicLayout from "../layouts/PublicLayout.astro";
+import { getAppBrand } from "../lib/request";
+
+const appBrand = await getAppBrand();
+Astro.response.status = 404;
+---
+
+<PublicLayout title={`Page not found · ${appBrand.name}`}>
+  <div class="panel text-center">
+    <p class="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--color-ink-muted)]">
+      404 · Not Found
+    </p>
+    <h1 class="mt-2 font-display text-3xl font-semibold tracking-tight">
+      We couldn't find that page
+    </h1>
+    <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
+      The gallery or page link may have expired, moved, or been typed incorrectly.
+    </p>
+    <div class="mt-6 flex flex-wrap justify-center gap-3">
+      <a href="/login" class="btn btn-primary">Studio sign in</a>
+    </div>
+  </div>
+</PublicLayout>

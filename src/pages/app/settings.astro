@@ -7,6 +7,7 @@ import {
   HEADING_FONTS,
   resolveBrand,
 } from "../../lib/brand";
+import { isDemoUserEmail } from "../../lib/env";
 import { resolveError, resolveNotice } from "../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 import { resolveStudioName } from "../../lib/studio";
@@ -14,7 +15,8 @@ import { resolveStudioName } from "../../lib/studio";
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
-const { studio } = auth;
+const { studio, user, env } = auth;
+const isDemo = isDemoUserEmail(user.email, env);
 const studioName = resolveStudioName(studio);
 const brand = resolveBrand(studio);
 const brandFontsUrl = googleFontsHref(brand);
@@ -348,7 +350,7 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
       </section>
 
       <div>
-        <button class="btn btn-primary" type="submit">
+        <button class="btn btn-primary" type="submit" disabled={isDemo}>
           Save studio settings
         </button>
       </div>

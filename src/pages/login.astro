@@ -1,5 +1,10 @@
 ---
 import PublicLayout from "../layouts/PublicLayout.astro";
+import {
+  DEMO_GALLERY_SLUGS,
+  DEMO_PASSWORD_GALLERY_PASSWORD,
+  DEMO_PASSWORD_GALLERY_PIN,
+} from "../lib/demo";
 import { isDemoLoginEnabled } from "../lib/env";
 import { resolveError, resolveNotice } from "../lib/notices";
 import { getAppBrand } from "../lib/request";
@@ -73,13 +78,47 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
         <div class="mt-6 rounded-xl border border-teal-700/20 bg-teal-50/70 p-4">
           <p class="text-sm font-semibold text-teal-950">Try the live demo</p>
           <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
-            Explore a sample studio workspace with wedding and private gallery presets — no account required.
+            Explore a pre-seeded studio workspace with all 3 privacy modes, streaming ZIP downloads, Favorites, and visual Astro blog stories — no account required.
           </p>
           <form class="mt-3" method="POST" action="/api/auth/demo-login">
             <button class="btn btn-primary w-full" type="submit">
               Open demo studio
             </button>
           </form>
+
+          <div class="mt-4 border-t border-teal-700/15 pt-3 text-xs text-teal-950/90">
+            <p class="font-semibold">Or preview a sample client gallery directly:</p>
+            <ul class="mt-1.5 grid gap-1.5 text-[var(--color-ink-muted)]">
+              <li>
+                <a
+                  href={`/g/${DEMO_GALLERY_SLUGS.wedding}`}
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  Standard wedding gallery
+                </a>
+                {" "}— enter any email
+              </li>
+              <li>
+                <a
+                  href={`/g/${DEMO_GALLERY_SLUGS.family}`}
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  Password family gallery
+                </a>
+                {" "}— password <code class="rounded bg-white/80 px-1 py-0.5 text-[11px] font-semibold text-stone-800">{DEMO_PASSWORD_GALLERY_PASSWORD}</code>
+                {" "}· PIN <code class="rounded bg-white/80 px-1 py-0.5 text-[11px] font-semibold text-stone-800">{DEMO_PASSWORD_GALLERY_PIN}</code>
+              </li>
+              <li>
+                <a
+                  href={`/g/${DEMO_GALLERY_SLUGS.privateSession}`}
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  Private client-only gallery
+                </a>
+                {" "}— dark theme (open via demo studio admin preview)
+              </li>
+            </ul>
+          </div>
         </div>
       )
     }

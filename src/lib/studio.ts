@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import { studios, type Studio } from "../db/schema";
+import { DEMO_STUDIO_SLUG } from "./demo";
 import {
   type AppEnv,
   isDemoUserEmail,
@@ -89,6 +90,32 @@ export async function ensureStudioForUser(
 
   // Single-owner mode: lock studio creation once one studio exists (except demo user).
   const allowDemoProvision = Boolean(env && isDemoUserEmail(user.email, env));
+  if (allowDemoProvision) {
+    // Adopt an existing pre-seeded demo studio (from `npm run seed:demo`) if present.
+    const seededDemoStudio =
+      (user.email
+        ? await db.query.studios.findFirst({
+            where: sql`lower(${studios.contactEmail}) = ${user.email.trim().toLowerCase()}`,
+          })
+        : undefined) ??
+      (await db.query.studios.findFirst({
+        where: eq(studios.slug, DEMO_STUDIO_SLUG),
+      }));
+
+    if (seededDemoStudio) {
+      const [adopted] = await db
+        .update(studios)
+        .set({
+          ownerUserId: user.id,
+          contactEmail: user.email || seededDemoStudio.contactEmail,
+          updatedAt: new Date(),
+        })
+        .where(eq(studios.id, seededDemoStudio.id))
+        .returning();
+      return adopted ?? seededDemoStudio;
+    }
+  }
+
   if (env && !allowDemoProvision && !(await isSignupOpen(db, env))) {
     return null;
   }

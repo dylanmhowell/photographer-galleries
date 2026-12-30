@@ -1,18 +1,366 @@
 # Photographer Galleries
 
-Open-source client photo galleries, instant ZIP downloads, favorites lists, and a visual blog layout builder — self-hosted on **Cloudflare Workers + R2 + Neon Postgres**.
+Open-source client photo galleries, instant streaming ZIP downloads, Favorites lists with Lightroom export, and a visual Astro blog layout builder — self-hosted on **Cloudflare Workers + R2 + Neon Postgres**, with zero per-gigabyte SaaS markups or slow third-party blog embeds.
 
 Designed to run standalone or pair seamlessly with [photographer-crm](https://github.com/dylanmhowell/photographer-crm).
 
-## Planned Core Features
+---
 
-- **Branded client galleries** with scenes/sections, cover hero, lightbox, and optional PIN/email gates
-- **Instant web-size & full-resolution downloads** via streaming Store-mode ZIPs from R2 (no 15-minute wait)
-- **Favorites & selection lists** with 1-click Lightroom filename export
-- **Visual blog layout builder** exporting clean static Astro MDX / JSON backed by your own R2 CDN
-- **1-year archival lifecycle** moving older galleries to R2 Infrequent Access with optional paid yearly renewal
-- **Two-way CRM integration** via `photographer-crm`'s `/api/webhooks/gallery` webhook
+## Features
+
+### 1. Three-Tier Access Model (Zero Guest Friction)
+
+- **Admin (Photographer):** Full Neon Auth login (`ALLOW_SIGNUP=false` single-owner mode by default). Manages galleries, scenes, uploads, studio branding, visitors, Favorites, archival lifecycle, blog stories, and CRM delivery.
+- **Client (Couple / Primary Subject):** Receives a private **Client Link** (`/g/<slug>/client/<token>`), which sets an `HttpOnly`, HMAC-signed session cookie and immediately redirects to the clean `/g/<slug>` URL so sharing their browser address bar never leaks Client privileges. Clients can hide/unhide individual photos from guests, download full-resolution files without a guest PIN, and curate named Favorites lists.
+- **Guests (Friends, Family, Vendors):** Never forced to create accounts or remember passwords. Depending on the gallery's privacy level, guests enter their email (and optional shared password) to browse, heart Favorites, and download permitted sizes.
+
+### 2. Three Per-Gallery Privacy Modes
+
+| Privacy Mode | Access Flow | Best For |
+| --- | --- | --- |
+| **Standard** *(default)* | Unguessable `/g/<slug>` link + optional guest email gate (for Favorites & expiry notices) | Weddings, engagements, events |
+| **Password Protected** | Link + shared gallery password (PBKDF2 hashed) + optional separate Download PIN | Families, minors, corporate, VIP weddings |
+| **Private / Client-Only** | Guests disabled completely; requires private Client Link (+ optional passcode) or 6-digit email OTP (`private, no-store` cache headers) | Boudoir, intimate, strictly private sessions |
+
+All client photos live in a **private Cloudflare R2 bucket** (no public bucket URL). Gallery images are streamed through `/media/<galleryId>/<photoId>/<variant>` only after verifying Admin ownership or a valid signed session cookie.
+
+### 3. Instant Streaming ZIP Downloads
+
+- Images are resized client-side (browser uploader) or locally (CLI uploader) into three variants at upload time: `thumb.webp` (~600px), `web.jpg` (~2048px), and `full.jpg` (original), storing exact byte sizes and IEEE 802.3 CRC-32 checksums in Postgres.
+- Full-gallery, single-scene, and Favorites ZIP downloads stream directly from R2 in Store mode (zero compression CPU, zero memory buffering) with an exact `Content-Length` header for real browser progress bars and automatic multi-part splitting for large weddings.
+
+### 4. 1-Year Archival Lifecycle & Automated R2 Infrequent Access
+
+- Delivered galleries default to a 12-month active window (`expiresAt`).
+- A daily archival job sends idempotent **30-day** and **7-day** expiration reminders via Resend, then transitions expired galleries to `archived` and copies their R2 objects to `STANDARD_IA` (Infrequent Access) when R2 S3 credentials are configured.
+- Galleries can be restored and extended for another year in one click from the studio dashboard or automatically via `POST /api/webhooks/renewal`.
+
+### 5. Visual Astro Blog Builder & Portable Bundles
+
+- Compose responsive **1-up, 2-up, 3-up, 1+2 collage, and 2+1 collage** rows alongside headings and Markdown copy in `/app/stories`.
+- **Three zero-JS export workflows:**
+  1. **Hosted on Galleries:** Only photos explicitly placed in a *published* story are served on the edge-cached `/blog-media/<storySlug>/<photoId>/<variant>` route (`Cache-Control: public, max-age=31536000, immutable`), paired with build-time JSON at `GET /api/public/stories`.
+  2. **Website R2 / Custom CDN (Decoupled):** Rewrites all image URLs to your website's own bucket/CDN so you can archive or delete client galleries while keeping blog posts live forever.
+  3. **Astro Local Assets (`<Image />`):** Emits static `astro:assets` ES imports and streams a self-contained **Portable Bundle (`.zip`)** containing `<slug>.mdx`, `<slug>.html` (for WordPress / Showit / Squarespace / Ghost), `blog-story.css`, `story.json`, and all 2048px JPEGs in `images/`.
+
+### 6. Two-Way `photographer-crm` Integration
+
+- **Outbound:** One-click **Publish & Deliver to CRM** pushes the gallery URL, optional password/PIN, expiration date, and delivery note to `photographer-crm`'s `POST /api/webhooks/gallery`.
+- **Inbound:** `photographer-crm` (or any billing automation) can renew and un-archive a gallery via `POST /api/webhooks/renewal`.
+
+---
+
+## Tech Stack
+
+- **Framework:** Astro 7 (SSR on Cloudflare Workers via `@astrojs/cloudflare` v15) + Tailwind CSS v4
+- **Storage & Edge:** Cloudflare Workers, Cloudflare R2 (private bucket), Cloudflare KV (sessions & edge rate limiting)
+- **Database & Auth:** Neon Postgres (Drizzle ORM) + Neon Auth
+- **Email (optional):** Resend (6-digit Private gallery OTPs + 30d/7d expiration reminders)
+
+---
+
+## Self-Hosting Guide
+
+### Prerequisites
+
+- Node.js `>= 22.23.4`
+- A [Cloudflare](https://dash.cloudflare.com/) account with Workers & R2 enabled (`npx cf login`)
+- A [Neon](https://neon.tech/) account (`npx neon auth`)
+- *(Optional)* A [Resend](https://resend.com/) account with a verified sending domain for OTP and expiry reminder emails
+
+### 1. Clone & install
+
+```bash
+git clone https://github.com/dylanmhowell/photographer-galleries.git
+cd photographer-galleries
+npm ci
+```
+
+### 2. Provision Neon Postgres + Neon Auth
+
+```bash
+neon init -y --services postgres,auth
+neon deploy
+```
+
+This creates your Neon project, enables Neon Auth, and writes `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, and `NEON_AUTH_*` values into `.env.local`.
+
+> **Tip:** For production hardening, create a least-privilege Postgres role for `DATABASE_URL` and keep the database owner connection string in `DATABASE_URL_UNPOOLED` (which stays local and is stripped automatically by `npm run secrets:push`).
+
+### 3. Create a private Cloudflare R2 bucket
+
+```bash
+npx cf r2 bucket create photographer-galleries
+```
+
+Leave **Public Development URL / Custom Domain** disabled — client photos are served privately through the Worker.
+
+#### Optional: R2 S3 API keys (recommended for direct browser uploads, CLI uploads & Infrequent Access archival)
+
+Browser uploads work out of the box via the Worker's built-in R2 binding fallback, but configuring an R2 S3 API token unlocks:
+- Direct browser-to-R2 presigned `PUT` uploads (bypassing Worker request-size limits for large RAW-derived JPEGs)
+- Local CLI batch uploads via `scripts/upload-gallery.mjs`
+- Automated `STANDARD` ↔ `STANDARD_IA` storage-class transitions during archival & renewal
+
+1. In the Cloudflare dashboard, go to **R2 → Manage R2 API Tokens → Create API Token** with **Object Read & Write** scoped to your `photographer-galleries` bucket.
+2. Add `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` to `.env.local`.
+3. Add a CORS policy on the R2 bucket so browser presigned `PUT` requests succeed from your gallery domain:
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://galleries.yourdomain.com", "http://localhost:4321"],
+    "AllowedMethods": ["PUT", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+### 4. Configure `.env.local`
+
+Copy `.env.example` to `.env.local` (or merge with the values created by `neon deploy`) and fill in your secrets:
+
+```bash
+# Generate 32+ char secrets
+openssl rand -base64 32
+```
+
+Key variables in `.env.local`:
+
+- `NEON_AUTH_COOKIE_SECRET` — 32+ char secret for Neon Auth session cookies
+- `GALLERY_SESSION_SECRET` — 32+ char secret for signing Client/Guest cookies and AES-256-GCM encryption of stored CRM secrets
+- `APP_URL` & `PUBLIC_APP_URL` — your deployed origin (e.g. `https://galleries.yourdomain.com`)
+- `ALLOW_SIGNUP=false` — locks sign-up automatically after your studio owner account is created
+- `CRON_SECRET` & `RENEWAL_WEBHOOK_SECRET` — Bearer secrets protecting `/api/cron/daily` and `/api/webhooks/renewal`
+- `CF_WORKER_NAME`, `CF_R2_BUCKET`, optional `CF_DOMAIN`, optional `CF_SESSION_KV_ID`, optional `CF_CRON_SCHEDULE`
+- *(Optional)* `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` — without `RESEND_API_KEY`, OTP codes and expiry reminders log to the server console for local development
+- *(Optional)* `APP_NAME`, `APP_LOGO_URL`, `APP_FAVICON_URL`, `APP_FAVICON_ICO_URL`, `APP_APPLE_TOUCH_ICON_URL` — customize deployment-level chrome branding
+
+### 5. Push database schema, deploy Worker, upload secrets & trust domain
+
+```bash
+# 1. Push Drizzle schema to Neon Postgres
+npm run db:push
+
+# 2. Build and deploy the Cloudflare Worker
+npm run deploy
+
+# 3. Upload runtime secrets to the Worker
+# (automatically strips DATABASE_URL_UNPOOLED, local CF_* deploy vars, and DEMO_* vars)
+npm run secrets:push
+
+# 4. Trust your deployed origin in Neon Auth
+neon neon-auth domain add https://galleries.yourdomain.com
+```
+
+### 6. Create your studio owner account
+
+Open `https://galleries.yourdomain.com/signup`, create your photographer account, and configure your logo, fonts, colors, and defaults in **Studio & Branding** (`/app/settings`). With `ALLOW_SIGNUP=false`, `/signup` locks automatically after the first studio is created.
+
+---
+
+## Optional Public Demo Deployment
+
+You can deploy a separate, read-only public demo Worker (`--mode demo`) backed by an isolated Neon `demo` branch and a separate R2 bucket without touching your studio deployment:
+
+1. Create a Neon `demo` branch and a separate R2 bucket (`npx cf r2 bucket create photographer-galleries-demo`).
+2. Create `.env.demo` (gitignored) with the demo branch `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_AUTH_*`, `CF_DEMO_WORKER_NAME`, `CF_DEMO_R2_BUCKET`, optional `CF_DEMO_DOMAIN`, and:
+
+```dotenv
+DEMO_LOGIN_ENABLED=true
+DEMO_EMAIL=demo@example.com
+DEMO_PASSWORD=replace-with-strong-demo-password
+DEMO_STUDIO_NAME="Cedar & Light Photography"
+```
+
+3. Push schema, deploy, upload secrets, trust the demo origin, and seed sample galleries & blog stories:
+
+```bash
+npm run db:push:demo
+npm run deploy:demo
+npm run secrets:push:demo
+neon neon-auth domain add https://demo.yourdomain.com
+npm run seed:demo
+```
+
+`npm run seed:demo` is **idempotent** and includes built-in production safety guards (refuses to run without `--demo`, refuses `NEON_BRANCH=production|main`, and refuses if `DATABASE_URL` or R2 bucket matches `.env.local`). It seeds:
+- **Studio branding** (`Cedar & Light Photography`)
+- **3 live galleries** covering all 3 privacy modes with real generated `thumb.webp`, `web.jpg`, and `full.jpg` images + valid CRC-32s uploaded to the demo R2 bucket (via R2 S3 SigV4 if configured, or automatic `wrangler r2 object put` fallback):
+  - **Standard wedding gallery:** `/g/demo-payette-lake-wedding` (4 scenes, visitors, and a sample `Album Selects` Favorites list)
+  - **Password-protected family gallery:** `/g/demo-boise-foothills-family` (password: `cedar2026`, Download PIN: `4821`)
+  - **Private client-only gallery (dark theme):** `/g/demo-elena-private-studio`
+- **2 published Blog Stories** using demo gallery photos so `/app/stories`, `/blog-media/`, MDX/HTML/ZIP export, and `/api/public/stories` work immediately.
+
+> **Security note:** Never enable `DEMO_*` secrets on your live studio Worker. `npm run secrets:push` automatically strips all `DEMO_*` keys when uploading `.env.local`.
+
+---
+
+## Local CLI Batch Uploader
+
+For 500+ photo weddings or migrating existing Lightroom exports directly from disk, use the resumable CLI uploader:
+
+```bash
+# Install sharp once as a dev dependency (not bundled into the Worker)
+npm i -D sharp
+
+# Upload a folder (subfolders become Scenes automatically; existing filenames are skipped)
+node --import ./scripts/ts-loader.mjs scripts/upload-gallery.mjs \
+  --gallery hannah-and-devon \
+  --dir "/path/to/2026-Wedding-Export" \
+  --concurrency 4
+```
+
+Requires `.env.local` with `DATABASE_URL`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME`.
+
+---
+
+## Daily Archival Cron Setup
+
+### Option A: Native Cloudflare Cron Trigger (wired automatically)
+
+Studio deployments (`npm run deploy`) automatically register a daily Cloudflare Workers Cron Trigger in `cloudflare.config.ts` (`0 7 * * *` — 07:00 UTC daily), wired to `src/worker.ts`'s `scheduled()` handler:
+
+- Sends idempotent 30-day and 7-day expiry reminders via Resend.
+- Archives expired galleries (`expiresAt <= now`) and transitions R2 objects to `STANDARD_IA`.
+- Automatically skipped on `--mode demo` deployments.
+
+Customize the schedule via `CF_CRON_SCHEDULE` in `.env.local` (or set `CF_CRON_SCHEDULE=off` to disable the native trigger).
+
+### Option B: External Cron Scheduler (`POST /api/cron/daily`)
+
+You can also trigger the exact same archival runner externally (or manually) with `Authorization: Bearer <CRON_SECRET>`:
+
+```bash
+curl -X POST https://galleries.yourdomain.com/api/cron/daily \
+  -H "Authorization: Bearer $CRON_SECRET"
+```
+
+Example GitHub Actions workflow (`.github/workflows/daily-archival.yml`):
+
+```yaml
+name: Daily Gallery Archival
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl --fail-with-body -X POST "${{ secrets.GALLERIES_URL }}/api/cron/daily" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+```
+
+---
+
+## Two-Way `photographer-crm` Integration
+
+### Outbound: Deliver Galleries to `photographer-crm`
+
+1. In **Studio & Branding** (`/app/settings`), enter your CRM webhook URL (`https://crm.yourdomain.com/api/webhooks/gallery`) and Bearer secret (or set `CRM_WEBHOOK_URL` / `CRM_WEBHOOK_SECRET` in `.env.local`).
+2. On any gallery page (`/app/galleries/<id>`), add the client's email (or `CRM Job ID`) and click **Publish & Deliver to CRM**.
+3. `photographer-galleries` sends `galleryUrl`, `expiresAt`, optional `password` / `downloadPin`, `message`, `requireFullPayment`, `notify`, and `markCompleted` directly to your CRM client portal.
+
+### Inbound: Renew & Un-archive Galleries from `photographer-crm`
+
+When a client pays an annual archive renewal invoice, send a `POST` request to `/api/webhooks/renewal` authenticated with `Authorization: Bearer <RENEWAL_WEBHOOK_SECRET>`:
+
+```bash
+curl -X POST https://galleries.yourdomain.com/api/webhooks/renewal \
+  -H "Authorization: Bearer $RENEWAL_WEBHOOK_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "slug": "hannah-and-devon",
+    "extendMonths": 12,
+    "restoreStorage": true
+  }'
+```
+
+Lookup accepts any one of `galleryId`, `slug`, or `crmJobId`. Renewal extends `expiresAt` from `max(existingExpiresAt, now)` by `extendMonths`, sets `status = "active"`, clears reminder timestamps, and restores R2 objects from `STANDARD_IA` back to `STANDARD`.
+
+---
+
+## Astro Blog Integration
+
+### Option A: Exported `.mdx` or Portable Bundle (`.zip`)
+
+1. Compose your post visually in `/app/stories`, switch to the **Export** tab, and choose your image hosting mode:
+   - **Hosted on Galleries:** Uses live edge-cached `/blog-media/<slug>/<photoId>/web` URLs with responsive `srcset`.
+   - **Website R2 / Custom CDN:** Uses your website's own bucket URL (configure a default in **Studio & Branding**). Download the `.zip` bundle and upload `images/*.jpg` to your website bucket.
+   - **Astro Local Assets (`<Image />`):** Download the `.zip` bundle, copy `images/*.jpg` into `src/assets/blog/<slug>/`, and drop `<slug>.mdx` into `src/content/blog/`.
+2. Include `blog-story.css` (~18 lines of responsive CSS for `.pg-story-*` rows, included in the `.zip` or copied via **Copy Layout CSS**) once in your Astro global stylesheet.
+
+### Option B: Build-Time Astro Content Layer (`GET /api/public/stories`)
+
+Fetch published stories at Astro build time with zero client-side JavaScript:
+
+```ts
+// src/content.config.ts
+import { defineCollection, z } from "astro:content";
+
+const GALLERIES_ORIGIN = "https://galleries.yourdomain.com";
+
+export const collections = {
+  stories: defineCollection({
+    loader: async () => {
+      const listRes = await fetch(`${GALLERIES_ORIGIN}/api/public/stories`);
+      if (!listRes.ok) throw new Error(`Failed to fetch stories (${listRes.status})`);
+      const { stories } = await listRes.json();
+
+      const details = await Promise.all(
+        stories.map(async (item: { slug: string }) => {
+          const res = await fetch(
+            `${GALLERIES_ORIGIN}/api/public/stories/${encodeURIComponent(item.slug)}`,
+          );
+          if (!res.ok) throw new Error(`Failed to fetch story ${item.slug}`);
+          return res.json();
+        }),
+      );
+
+      return details.map((story) => ({ id: story.slug, ...story }));
+    },
+    schema: z.object({
+      slug: z.string(),
+      title: z.string(),
+      description: z.string(),
+      pubDate: z.string(),
+      categories: z.array(z.string()),
+      tags: z.array(z.string()),
+      heroImage: z
+        .object({
+          width: z.number(),
+          height: z.number(),
+          alt: z.string(),
+          urls: z.object({ thumb: z.string(), web: z.string() }),
+        })
+        .nullable(),
+      blocks: z.array(z.any()),
+    }),
+  }),
+};
+```
+
+---
+
+## Local Development & Quality Checks
+
+```bash
+# Start local dev server (background mode)
+npx astro dev --background
+npx astro dev status
+npx astro dev logs
+npx astro dev stop
+
+# Run strict Astro + TypeScript checks, unit tests, and production Worker build
+npm run check
+npm test
+npm run build
+```
+
+---
 
 ## License
 
-MIT — free for photographers to self-host and adapt.
+MIT — free for photographers to self-host, customize, and adapt.
