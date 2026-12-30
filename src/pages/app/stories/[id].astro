@@ -102,6 +102,7 @@ const builderState = {
   isDemo,
   appUrl: env.APP_URL,
   studioSlug: studio.slug,
+  defaultBlogMediaBaseUrl: studio.blogMediaBaseUrl ?? "",
   story: {
     id: story.id,
     title: story.title,
@@ -550,12 +551,137 @@ const builderState = {
 
     <!-- EXPORT VIEW -->
     <section data-panel-export hidden class="mt-6 grid gap-6">
+      <!-- Image Hosting Mode & Portable Bundle (.zip) -->
+      <div class="panel grid gap-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="font-display text-lg font-semibold">
+              Image hosting &amp; portable bundle
+            </h2>
+            <p class="text-xs text-[var(--color-ink-muted)]">
+              Choose whether exported MDX &amp; HTML link back to this gallery app or point to your own website's R2 bucket / Astro asset pipeline so you can archive or delete galleries while keeping blog posts live forever.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-primary py-2 text-xs"
+            data-download-bundle
+          >
+            <Icon name="download" class="size-4" />
+            Download Portable Bundle (.zip)
+          </button>
+        </div>
+
+        <div class="grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Export image hosting mode">
+          <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--color-line)] bg-white p-3 transition hover:border-[var(--color-accent)]">
+            <input
+              type="radio"
+              name="exportImageMode"
+              value="hosted"
+              data-export-mode="hosted"
+              checked={!studio.blogMediaBaseUrl}
+              class="mt-0.5"
+            />
+            <span class="min-w-0">
+              <strong class="block text-xs font-semibold">Hosted on Galleries</strong>
+              <span class="mt-0.5 block text-[11px] text-[var(--color-ink-muted)]">
+                Live edge-cached <code>/blog-media/</code> URLs (requires Published).
+              </span>
+            </span>
+          </label>
+
+          <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--color-line)] bg-white p-3 transition hover:border-[var(--color-accent)]">
+            <input
+              type="radio"
+              name="exportImageMode"
+              value="custom-cdn"
+              data-export-mode="custom-cdn"
+              checked={Boolean(studio.blogMediaBaseUrl)}
+              class="mt-0.5"
+            />
+            <span class="min-w-0">
+              <strong class="block text-xs font-semibold">Website R2 / Custom CDN</strong>
+              <span class="mt-0.5 block text-[11px] text-[var(--color-ink-muted)]">
+                Decoupled URLs on your website's own bucket; upload <code>images/*.jpg</code> from ZIP.
+              </span>
+            </span>
+          </label>
+
+          <label class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--color-line)] bg-white p-3 transition hover:border-[var(--color-accent)]">
+            <input
+              type="radio"
+              name="exportImageMode"
+              value="astro-local"
+              data-export-mode="astro-local"
+              class="mt-0.5"
+            />
+            <span class="min-w-0">
+              <strong class="block text-xs font-semibold">Astro Local Assets (&lt;Image /&gt;)</strong>
+              <span class="mt-0.5 block text-[11px] text-[var(--color-ink-muted)]">
+                Static <code>astro:assets</code> imports optimized at build time; zero external URLs.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <div data-custom-cdn-config hidden={!studio.blogMediaBaseUrl} class="grid gap-1.5 rounded-xl border border-[var(--color-line)] bg-white/80 p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="export-media-base-url" class="text-xs font-semibold text-[var(--color-ink-muted)]">
+              Website R2 / CDN base URL
+            </label>
+            <a href="/app/settings" class="text-[11px] font-semibold text-[var(--color-accent)] hover:underline">
+              Set studio default in Settings
+            </a>
+          </div>
+          <input
+            id="export-media-base-url"
+            type="text"
+            data-export-media-base
+            value={studio.blogMediaBaseUrl ?? ""}
+            placeholder="https://media.yourdomain.com/blog"
+            class="rounded-lg border border-[var(--color-line)] bg-white px-3 py-1.5 text-sm"
+          />
+          <p class="text-[11px] text-[var(--color-ink-muted)]">
+            Resolved image prefix: <code data-export-media-preview></code>
+          </p>
+        </div>
+
+        <div data-astro-local-config hidden class="grid gap-1.5 rounded-xl border border-[var(--color-line)] bg-white/80 p-3">
+          <label for="export-astro-asset-path" class="text-xs font-semibold text-[var(--color-ink-muted)]">
+            Relative Astro assets folder (from your <code>.mdx</code> file)
+          </label>
+          <input
+            id="export-astro-asset-path"
+            type="text"
+            data-export-astro-path
+            value="../../assets/blog/{slug}"
+            placeholder="../../assets/blog/{slug}"
+            class="rounded-lg border border-[var(--color-line)] bg-white px-3 py-1.5 font-mono text-xs"
+          />
+          <p class="text-[11px] text-[var(--color-ink-muted)]">
+            Resolved import path: <code data-export-astro-preview></code>
+          </p>
+        </div>
+
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          The streaming <code>.zip</code> bundle contains <code>{story.slug}.mdx</code>, <code>{story.slug}.html</code>, <code>blog-story.css</code>, <code>story.json</code>, <code>README.txt</code>, and every 2048px JPEG in <code>images/</code>.
+        </p>
+      </div>
+
       <div
         data-export-draft-warning
-        hidden={story.published}
+        hidden={story.published || Boolean(studio.blogMediaBaseUrl)}
         class="rounded-xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-sm text-amber-950"
       >
-        <strong>Draft story:</strong> Image URLs under <code>/blog-media/{story.slug}/...</code> and the public JSON endpoint return <code>404</code> until you enable <strong>Publish story publicly</strong> and save.
+        <strong>Draft story:</strong> Hosted image URLs under <code>/blog-media/{story.slug}/...</code> and the public JSON endpoint return <code>404</code> until you enable <strong>Publish story publicly</strong> and save. Switch to <strong>Website R2 / Custom CDN</strong> or <strong>Astro Local Assets</strong> above to export privately without publishing here.
+      </div>
+
+      <div
+        data-export-portable-note
+        hidden={story.published || !studio.blogMediaBaseUrl}
+        class="rounded-xl border border-teal-700/25 bg-teal-50/75 px-4 py-3 text-sm text-teal-950"
+      >
+        <strong>Decoupled export active:</strong> Your MDX, HTML, and Portable Bundle (<code>.zip</code>) are fully independent of <code>/blog-media/</code>—you can export directly while keeping this story a private Draft.
       </div>
 
       <div class="panel grid gap-4">

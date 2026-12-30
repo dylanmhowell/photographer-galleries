@@ -43,6 +43,7 @@ const studioSettingsSchema = z.object({
   crmWebhookUrl: z.string().trim().max(2048).optional().default(""),
   crmWebhookSecret: z.string().trim().max(512).optional().default(""),
   clearCrmSecret: z.boolean().default(false),
+  blogMediaBaseUrl: z.string().trim().max(2048).optional().default(""),
 });
 
 export const POST: APIRoute = async (context) => {
@@ -72,6 +73,7 @@ export const POST: APIRoute = async (context) => {
     crmWebhookUrl: String(form.get("crmWebhookUrl") ?? ""),
     crmWebhookSecret: String(form.get("crmWebhookSecret") ?? ""),
     clearCrmSecret: form.get("clearCrmSecret") === "on",
+    blogMediaBaseUrl: String(form.get("blogMediaBaseUrl") ?? ""),
   });
 
   if (!parsed.success) {
@@ -97,6 +99,16 @@ export const POST: APIRoute = async (context) => {
     if (!cleanCrmWebhookUrl) {
       return context.redirect("/app/settings?error=invalid_webhook_url");
     }
+  }
+
+  let cleanBlogMediaBaseUrl: string | null = null;
+  if (data.blogMediaBaseUrl) {
+    // Allow optional `{slug}` placeholder in the path while validating origin via public HTTPS check.
+    const probeUrl = data.blogMediaBaseUrl.replaceAll("{slug}", "sample-story");
+    if (!sanitizePublicHttpsUrl(probeUrl)) {
+      return context.redirect("/app/settings?error=invalid_blog_media_url");
+    }
+    cleanBlogMediaBaseUrl = data.blogMediaBaseUrl.replace(/\/+$/, "");
   }
 
   let renewalPriceCents: number | null = null;
@@ -144,6 +156,7 @@ export const POST: APIRoute = async (context) => {
       archiveRenewalPriceCents: renewalPriceCents,
       crmWebhookUrl: cleanCrmWebhookUrl,
       crmWebhookSecretEnc: nextCrmSecretEnc,
+      blogMediaBaseUrl: cleanBlogMediaBaseUrl,
       updatedAt: new Date(),
     })
     .where(eq(studios.id, studio.id));

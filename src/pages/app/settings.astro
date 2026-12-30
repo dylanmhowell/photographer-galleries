@@ -324,6 +324,29 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
         }
       </section>
 
+      <section class="panel grid gap-4">
+        <div>
+          <h2 class="font-display text-lg font-semibold">Decoupled blog export defaults</h2>
+          <p class="text-sm text-[var(--color-ink-muted)]">
+            Optional. Set your website's own R2 or CDN base URL so exported MDX, HTML, and portable <code>.zip</code> bundles point to your website's storage instead of this gallery app—allowing you to archive or delete galleries while keeping blog posts live forever.
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="blogMediaBaseUrl">Default website blog media base URL (public HTTPS)</label>
+          <input
+            id="blogMediaBaseUrl"
+            name="blogMediaBaseUrl"
+            type="text"
+            value={studio.blogMediaBaseUrl ?? ""}
+            placeholder="https://media.yourdomain.com/blog"
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Appends <code>/&lt;story-slug&gt;/&lt;filename&gt;.jpg</code> automatically, or include <code>&#123;slug&#125;</code> anywhere in the path (e.g. <code>https://media.yourdomain.com/posts/&#123;slug&#125;/images</code>).
+          </p>
+        </div>
+      </section>
+
       <div>
         <button class="btn btn-primary" type="submit">
           Save studio settings
