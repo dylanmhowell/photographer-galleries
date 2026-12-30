@@ -9,7 +9,7 @@
  *
  * Requires `.env.local` with DATABASE_URL and R2_ACCOUNT_ID / R2_ACCESS_KEY_ID /
  * R2_SECRET_ACCESS_KEY / R2_BUCKET_NAME, plus `sharp` installed (`npm i -D sharp`).
- * Subfolders inside `--dir` become Scenes automatically; existing filenames are skipped
+ * Subfolders inside `--dir` become gallery folders automatically; existing filenames are skipped
  * so interrupted uploads can be resumed safely.
  */
 import fs from "node:fs/promises";

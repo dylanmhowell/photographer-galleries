@@ -11,6 +11,7 @@ import {
   sanitizePublicHttpsUrl,
 } from "../../../lib/security";
 import {
+  normalizeGallerySectionLabel,
   normalizeInstagramHandle,
   normalizeWebsiteUrl,
 } from "../../../lib/studio";
@@ -45,6 +46,7 @@ const studioSettingsSchema = z.object({
   crmWebhookSecret: z.string().trim().max(512).optional().default(""),
   clearCrmSecret: z.boolean().default(false),
   blogMediaBaseUrl: z.string().trim().max(2048).optional().default(""),
+  gallerySectionLabel: z.string().trim().max(32).optional().default(""),
 });
 
 export const POST: APIRoute = async (context) => {
@@ -78,6 +80,7 @@ export const POST: APIRoute = async (context) => {
     crmWebhookSecret: String(form.get("crmWebhookSecret") ?? ""),
     clearCrmSecret: form.get("clearCrmSecret") === "on",
     blogMediaBaseUrl: String(form.get("blogMediaBaseUrl") ?? ""),
+    gallerySectionLabel: String(form.get("gallerySectionLabel") ?? ""),
   });
 
   if (!parsed.success) {
@@ -161,6 +164,7 @@ export const POST: APIRoute = async (context) => {
       crmWebhookUrl: cleanCrmWebhookUrl,
       crmWebhookSecretEnc: nextCrmSecretEnc,
       blogMediaBaseUrl: cleanBlogMediaBaseUrl,
+      gallerySectionLabel: normalizeGallerySectionLabel(data.gallerySectionLabel),
       updatedAt: new Date(),
     })
     .where(eq(studios.id, studio.id));

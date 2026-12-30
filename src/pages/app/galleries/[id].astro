@@ -19,7 +19,10 @@ import {
 } from "../../../lib/gallery-access";
 import { resolveError, resolveNotice } from "../../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
-import { resolveStudioName } from "../../../lib/studio";
+import {
+  resolveGallerySectionLabel,
+  resolveStudioName,
+} from "../../../lib/studio";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
@@ -141,6 +144,21 @@ const visiblePhotos =
       ? galleryPhotos.filter((p) => !p.sceneId)
       : galleryPhotos.filter((p) => p.sceneId === activeSceneFilter);
 
+const sceneNameById = new Map(galleryScenes.map((s) => [s.id, s.name]));
+const defaultBulkSceneId =
+  galleryScenes.find((s) => s.id !== activeSceneFilter)?.id ??
+  galleryScenes[0]?.id ??
+  "";
+const unassignedCount = galleryPhotos.filter((p) => !p.sceneId).length;
+const favListsByPhotoId = new Map<string, string[]>();
+const listNameById = new Map(rawFavoriteLists.map((l) => [l.id, l.name]));
+for (const item of rawFavoriteItems) {
+  const names = favListsByPhotoId.get(item.photoId) ?? [];
+  const listName = listNameById.get(item.listId) ?? "Favorites";
+  if (!names.includes(listName)) names.push(listName);
+  favListsByPhotoId.set(item.photoId, names);
+}
+
 const totalBytes = galleryPhotos.reduce(
   (sum, p) => sum + p.fullBytes + p.webBytes + p.thumbBytes,
   0,
@@ -150,9 +168,13 @@ const guestUrl = new URL(
   env.APP_URL,
 ).toString();
 const studioName = resolveStudioName(studio);
+const sectionLabel = resolveGallerySectionLabel(studio);
 const isDemo = isDemoUserEmail(user.email, env);
 const error = resolveError(Astro.url.searchParams.get("error"));
-const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+const notice = resolveNotice(
+  Astro.url.searchParams.get("notice"),
+  sectionLabel,
+);
 
 const eventDateValue = gallery.eventDate
   ? gallery.eventDate.toISOString().slice(0, 10)
@@ -276,12 +298,14 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
       <div>
         <h2 class="font-display text-lg font-semibold">Upload photos</h2>
         <p class="text-sm text-[var(--color-ink-muted)]">
-          Drop individual JPEGs or an entire Lightroom export folder — subfolders become Scenes automatically. Generates 600px WebP thumbnails, 2048px web JPEGs, and CRC-32 hashes locally before uploading to R2.
+          Drop individual JPEGs or an entire Lightroom export — subfolders become {sectionLabel.plural} automatically. Generates 600px WebP thumbnails, 2048px web JPEGs, and CRC-32 hashes locally before uploading to R2.
         </p>
       </div>
 
       <div class="field min-w-[12rem]">
-        <label for="upload-scene-select">Target scene (for loose files)</label>
+        <label for="upload-scene-select">
+          Target {sectionLabel.singularLower} (for loose files)
+        </label>
         <select id="upload-scene-select" data-scene-select>
           {galleryScenes.map((scene) => (
             <option value={scene.id}>{scene.name}</option>
@@ -346,12 +370,26 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
     ></p>
   </section>
 
-  <!-- Scenes & Photos -->
-  <section class="mt-8">
+  <!-- Folders & Photos -->
+  <section
+    class="mt-8"
+    data-gallery-bulk-root
+    data-gallery-id={gallery.id}
+    data-is-demo={isDemo ? "1" : "0"}
+    data-section-singular={sectionLabel.singular}
+  >
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h2 class="font-display text-xl font-semibold">
-        Photos &amp; scenes
-      </h2>
+      <div class="flex flex-wrap items-baseline gap-2">
+        <h2 class="font-display text-xl font-semibold">
+          Photos &amp; {sectionLabel.pluralLower}
+        </h2>
+        <a
+          href="/app/settings#gallerySectionLabel"
+          class="text-xs text-[var(--color-ink-muted)] hover:text-[var(--color-accent)] hover:underline"
+        >
+          Rename "{sectionLabel.singular}" in Settings
+        </a>
+      </div>
 
       <form
         method="POST"
@@ -363,45 +401,196 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
           type="text"
           name="name"
           required
-          placeholder="New scene name (e.g. Ceremony)"
+          placeholder={`New ${sectionLabel.singularLower} name (e.g. Ceremony)`}
           class="rounded-lg border border-[var(--color-line)] bg-white px-3 py-1.5 text-sm"
           disabled={isDemo}
         />
         <button type="submit" class="btn btn-secondary py-1.5 text-sm" disabled={isDemo}>
-          Add scene
+          Add {sectionLabel.singularLower}
         </button>
       </form>
     </div>
 
-    <div class="mt-4 flex flex-wrap items-center gap-2">
-      <a
-        href={`/app/galleries/${gallery.id}`}
-        class:list={[
-          "rounded-lg border px-3 py-1.5 text-sm font-semibold transition",
-          activeSceneFilter === "all"
-            ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
-            : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
-        ]}
-      >
-        All ({galleryPhotos.length})
-      </a>
-      {galleryScenes.map((scene) => {
-        const count = galleryPhotos.filter((p) => p.sceneId === scene.id).length;
-        return (
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <a
+          href={`/app/galleries/${gallery.id}`}
+          class:list={[
+            "rounded-lg border px-3 py-1.5 text-sm font-semibold transition",
+            activeSceneFilter === "all"
+              ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
+              : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+          ]}
+        >
+          All ({galleryPhotos.length})
+        </a>
+        {galleryScenes.map((scene) => {
+          const count = galleryPhotos.filter((p) => p.sceneId === scene.id).length;
+          return (
+            <a
+              href={`/app/galleries/${gallery.id}?scene=${encodeURIComponent(scene.id)}`}
+              class:list={[
+                "rounded-lg border px-3 py-1.5 text-sm font-semibold transition",
+                activeSceneFilter === scene.id
+                  ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
+                  : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+              ]}
+            >
+              {scene.name} ({count})
+            </a>
+          );
+        })}
+        {unassignedCount > 0 && (
           <a
-            href={`/app/galleries/${gallery.id}?scene=${encodeURIComponent(scene.id)}`}
+            href={`/app/galleries/${gallery.id}?scene=unassigned`}
             class:list={[
               "rounded-lg border px-3 py-1.5 text-sm font-semibold transition",
-              activeSceneFilter === scene.id
+              activeSceneFilter === "unassigned"
                 ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
                 : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
             ]}
           >
-            {scene.name} ({count})
+            Unassigned ({unassignedCount})
           </a>
-        );
-      })}
+        )}
+      </div>
+
+      {visiblePhotos.length > 0 && (
+        <div class="flex items-center gap-2 text-xs text-[var(--color-ink-muted)]">
+          <span class="hidden sm:inline">Click photos to select · Shift+click for a range</span>
+          <button
+            type="button"
+            data-bulk-select-all
+            class="btn btn-secondary py-1 text-xs"
+          >
+            Select all ({visiblePhotos.length})
+          </button>
+        </div>
+      )}
     </div>
+
+    {/* Sticky Bulk Action Bar */}
+    {visiblePhotos.length > 0 && (
+      <div
+        data-bulk-bar
+        hidden
+        class="sticky top-3 z-30 mt-4 rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-paper-elevated)]/95 p-3 shadow-lg backdrop-blur-md"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-2.5 py-1 text-xs font-semibold text-white">
+              <strong data-bulk-count>0</strong> selected
+            </span>
+            <button
+              type="button"
+              data-bulk-select-all
+              class="btn btn-secondary py-1 text-xs"
+            >
+              Select all ({visiblePhotos.length})
+            </button>
+            <button
+              type="button"
+              data-bulk-clear
+              class="rounded-lg px-2 py-1 text-xs font-semibold text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+            >
+              Clear
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            {/* Bulk Move to Folder */}
+            <div class="flex items-center gap-1.5">
+              <label class="sr-only" for="bulk-scene-select">
+                Target {sectionLabel.singularLower}
+              </label>
+              <select
+                id="bulk-scene-select"
+                data-bulk-scene-select
+                class="rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-xs font-semibold text-[var(--color-ink)]"
+                disabled={isDemo}
+              >
+                {galleryScenes.map((scene) => (
+                  <option
+                    value={scene.id}
+                    selected={defaultBulkSceneId === scene.id}
+                  >
+                    {scene.name}
+                  </option>
+                ))}
+                <option value="">Unassigned</option>
+              </select>
+              <button
+                type="button"
+                data-bulk-move
+                class="btn btn-secondary py-1.5 text-xs"
+                disabled={isDemo}
+              >
+                Add to {sectionLabel.singularLower}
+              </button>
+            </div>
+
+            {/* Bulk Favorite / Unfavorite */}
+            <div class="flex items-center gap-1.5">
+              {favoriteListSummaries.length > 0 && (
+                <>
+                  <label class="sr-only" for="bulk-list-select">
+                    Favorites list
+                  </label>
+                  <select
+                    id="bulk-list-select"
+                    data-bulk-list-select
+                    class="max-w-[10rem] rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-xs font-semibold text-[var(--color-ink)]"
+                    disabled={isDemo}
+                  >
+                    {favoriteListSummaries.map((list) => (
+                      <option value={list.id}>{list.name}</option>
+                    ))}
+                  </select>
+                </>
+              )}
+              <button
+                type="button"
+                data-bulk-favorite
+                class="btn btn-secondary py-1.5 text-xs"
+                disabled={isDemo}
+              >
+                <Icon name="heart" class="size-3.5 text-rose-600" />
+                Favorite
+              </button>
+              {favoriteListSummaries.length > 0 && (
+                <button
+                  type="button"
+                  data-bulk-unfavorite
+                  class="btn btn-secondary py-1.5 text-xs text-[var(--color-ink-muted)]"
+                  disabled={isDemo}
+                  title="Remove selected photos from this favorites list"
+                >
+                  Unfavorite
+                </button>
+              )}
+            </div>
+
+            {/* Bulk Delete */}
+            <button
+              type="button"
+              data-bulk-delete
+              class="btn border border-rose-300 bg-rose-50 py-1.5 text-xs text-rose-800 hover:bg-rose-100"
+              disabled={isDemo}
+            >
+              <Icon name="trash" class="size-3.5" />
+              Delete
+            </button>
+          </div>
+        </div>
+
+        <p
+          data-bulk-error
+          hidden
+          class="mt-2 rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-800"
+          role="alert"
+        ></p>
+      </div>
+    )}
 
     {
       visiblePhotos.length === 0 ? (
@@ -412,31 +601,65 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
         <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {visiblePhotos.map((photo) => {
             const isCover = gallery.coverPhotoId === photo.id;
+            const photoFolderName = photo.sceneId
+              ? (sceneNameById.get(photo.sceneId) ?? null)
+              : null;
+            const favListNames = favListsByPhotoId.get(photo.id) ?? [];
+            const isFavorited = favListNames.length > 0;
             return (
               <div
+                data-photo-card
+                data-photo-id={photo.id}
+                data-is-cover={isCover ? "1" : "0"}
                 class:list={[
-                  "overflow-hidden rounded-xl border bg-white",
+                  "overflow-hidden rounded-xl border bg-white transition",
                   isCover
                     ? "border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/25"
                     : "border-[var(--color-line)]",
                   photo.hiddenByPhotographer && "opacity-55",
                 ]}
               >
-                <div class="relative aspect-[4/3] bg-stone-100">
+                <div
+                  data-photo-select-area
+                  class="relative aspect-[4/3] cursor-pointer select-none bg-stone-100"
+                >
                   <img
                     src={`/media/${gallery.id}/${photo.id}/thumb`}
                     alt={photo.altText ?? photo.filename}
                     class="h-full w-full object-cover"
                     loading="lazy"
+                    draggable="false"
                   />
+                  <label
+                    data-photo-checkbox-label
+                    class="absolute left-2 top-2 flex size-6 cursor-pointer items-center justify-center rounded-md bg-white/90 shadow-sm ring-1 ring-black/15 backdrop-blur-xs transition hover:bg-white"
+                    title="Select photo"
+                  >
+                    <input
+                      type="checkbox"
+                      data-photo-checkbox
+                      aria-label={`Select ${photo.filename}`}
+                      class="size-4 cursor-pointer rounded"
+                    />
+                  </label>
+                  <div class="pointer-events-none absolute right-2 top-2 flex flex-wrap items-center justify-end gap-1">
+                    {isFavorited && (
+                      <span
+                        class="inline-flex items-center gap-1 rounded-full bg-rose-600/90 px-2 py-0.5 text-[11px] font-semibold text-white shadow-xs"
+                        title={`Favorited in: ${favListNames.join(", ")}`}
+                      >
+                        <Icon name="heart-filled" class="size-3" />
+                      </span>
+                    )}
+                    {(photo.hiddenByPhotographer || photo.hiddenByClient) && (
+                      <span class="rounded-full bg-stone-900/80 px-2 py-0.5 text-[11px] font-semibold text-white">
+                        {photo.hiddenByPhotographer ? "Hidden (Admin)" : "Hidden (Client)"}
+                      </span>
+                    )}
+                  </div>
                   {isCover && (
-                    <span class="absolute left-2 top-2 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                    <span class="pointer-events-none absolute bottom-2 left-2 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-[11px] font-semibold text-white shadow-xs">
                       Cover
-                    </span>
-                  )}
-                  {(photo.hiddenByPhotographer || photo.hiddenByClient) && (
-                    <span class="absolute right-2 top-2 rounded-full bg-stone-900/80 px-2 py-0.5 text-[11px] font-semibold text-white">
-                      {photo.hiddenByPhotographer ? "Hidden (Admin)" : "Hidden (Client)"}
                     </span>
                   )}
                 </div>
@@ -445,8 +668,11 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                   <p class="truncate text-xs font-semibold" title={photo.filename}>
                     {photo.filename}
                   </p>
-                  <p class="text-[11px] text-[var(--color-ink-muted)]">
+                  <p class="truncate text-[11px] text-[var(--color-ink-muted)]">
                     {photo.width}×{photo.height} · {formatBytes(photo.fullBytes)}
+                    {activeSceneFilter === "all" && photoFolderName
+                      ? ` · ${photoFolderName}`
+                      : ""}
                   </p>
 
                   <div class="mt-2 flex flex-wrap gap-1.5">
@@ -1009,6 +1235,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
   </div>
 
   <script>
+    import "../../../scripts/gallery-bulk.ts";
     import "../../../scripts/gallery-uploader.ts";
   </script>
 </AppLayout>

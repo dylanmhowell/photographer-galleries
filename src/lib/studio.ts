@@ -10,6 +10,76 @@ import {
 import { createId, slugify } from "./id";
 import { sanitizePublicHttpsUrl } from "./security";
 
+export const DEFAULT_GALLERY_SECTION_LABEL = "Folder";
+
+export const GALLERY_SECTION_LABEL_SUGGESTIONS = [
+  "Folder",
+  "Set",
+  "Section",
+  "Chapter",
+  "Collection",
+  "Category",
+  "Part",
+] as const;
+
+export type GallerySectionLabel = {
+  singular: string;
+  plural: string;
+  singularLower: string;
+  pluralLower: string;
+};
+
+const INVARIANT_SECTION_PLURALS = new Set(["series", "species"]);
+
+export function normalizeGallerySectionLabel(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, 32)
+    .trim();
+  if (!cleaned) return null;
+  if (cleaned.toLowerCase() === DEFAULT_GALLERY_SECTION_LABEL.toLowerCase()) {
+    return null;
+  }
+  return cleaned;
+}
+
+export function pluralizeSectionLabel(singular: string): string {
+  const trimmed = singular.trim();
+  if (!trimmed) return "Folders";
+  const lower = trimmed.toLowerCase();
+  const isAllCaps = trimmed.length > 1 && trimmed === trimmed.toUpperCase();
+
+  if (INVARIANT_SECTION_PLURALS.has(lower)) {
+    return trimmed;
+  }
+  if (/[^aeiou]y$/i.test(trimmed)) {
+    return `${trimmed.slice(0, -1)}${isAllCaps ? "IES" : "ies"}`;
+  }
+  if (/(?:s|x|z|ch|sh)$/i.test(trimmed)) {
+    return `${trimmed}${isAllCaps ? "ES" : "es"}`;
+  }
+  return `${trimmed}${isAllCaps ? "S" : "s"}`;
+}
+
+export function resolveGallerySectionLabel(
+  studio?: Pick<Studio, "gallerySectionLabel"> | null,
+): GallerySectionLabel {
+  const raw = studio?.gallerySectionLabel?.trim() || DEFAULT_GALLERY_SECTION_LABEL;
+  const singular = raw.charAt(0).toUpperCase() + raw.slice(1);
+  const plural = pluralizeSectionLabel(singular);
+  const isAllCaps = singular.length > 1 && singular === singular.toUpperCase();
+  return {
+    singular,
+    plural,
+    singularLower: isAllCaps ? singular : singular.toLowerCase(),
+    pluralLower: isAllCaps ? plural : plural.toLowerCase(),
+  };
+}
+
 export function resolveStudioName(
   studio: Pick<Studio, "name" | "businessName">,
 ): string {
