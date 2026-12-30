@@ -24,6 +24,16 @@ import {
   reflowStoryBlocksWithPreset,
   removePhotoAndReflow,
 } from "../lib/blog-stories";
+import {
+  countPhotosByOrientation,
+  formatOrientationLabel,
+  getPhotoOrientation,
+  normalizeThumbnailFitMode,
+  THUMB_FIT_STORAGE_KEY,
+  type PhotoOrientation,
+  type PhotoOrientationFilter,
+  type ThumbnailFitMode,
+} from "../lib/photo-orientation";
 
 type BuilderPhoto = {
   id: string;
@@ -222,6 +232,7 @@ function initStoryBuilder(): void {
   );
   let pickerGalleryId: string | null = init.initialPickerGalleryId;
   let pickerSceneFilter = "all";
+  let pickerOrientationFilter: PhotoOrientationFilter = "all";
   let pickerSearch = "";
   let pickerLoading = false;
   let pickerError: string | null = null;
@@ -309,9 +320,75 @@ function initStoryBuilder(): void {
   const pickerAddAllBtn = root.querySelector<HTMLButtonElement>("[data-picker-add-all]");
   const pickerClearRowsBtn = root.querySelector<HTMLButtonElement>("[data-picker-clear-rows]");
   const pickerScenePills = root.querySelector<HTMLElement>("[data-picker-scenes]");
+  const pickerOrientationPills = root.querySelector<HTMLElement>(
+    "[data-picker-orientations]",
+  );
+  const pickerFitButtons = Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[data-picker-fit-btn]"),
+  );
   const pickerSearchInput = root.querySelector<HTMLInputElement>("[data-picker-search]");
   const pickerGrid = root.querySelector<HTMLElement>("[data-picker-grid]");
   const pickerCountEl = root.querySelector<HTMLElement>("[data-picker-count]");
+
+  function createOrientationGlyph(
+    orientation: PhotoOrientation,
+    className = "size-3",
+  ): SVGSVGElement {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", className);
+
+    const rect = document.createElementNS(ns, "rect");
+    if (orientation === "portrait") {
+      rect.setAttribute("x", "6");
+      rect.setAttribute("y", "3");
+      rect.setAttribute("width", "12");
+      rect.setAttribute("height", "18");
+      rect.setAttribute("rx", "2");
+    } else if (orientation === "landscape") {
+      rect.setAttribute("x", "3");
+      rect.setAttribute("y", "6");
+      rect.setAttribute("width", "18");
+      rect.setAttribute("height", "12");
+      rect.setAttribute("rx", "2");
+    } else {
+      rect.setAttribute("x", "4");
+      rect.setAttribute("y", "4");
+      rect.setAttribute("width", "16");
+      rect.setAttribute("height", "16");
+      rect.setAttribute("rx", "2");
+    }
+    svg.appendChild(rect);
+    return svg;
+  }
+
+  function applyPickerThumbFit(mode: ThumbnailFitMode, persist = true): void {
+    if (pickerGrid) {
+      pickerGrid.dataset.thumbFit = mode;
+    }
+    for (const btn of pickerFitButtons) {
+      const active = btn.dataset.pickerFitBtn === mode;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.classList.toggle("bg-[var(--color-ink)]", active);
+      btn.classList.toggle("text-[var(--color-paper)]", active);
+      btn.classList.toggle("text-[var(--color-ink-muted)]", !active);
+      btn.classList.toggle("hover:text-[var(--color-ink)]", !active);
+    }
+    if (persist) {
+      try {
+        window.localStorage.setItem(THUMB_FIT_STORAGE_KEY, mode);
+      } catch {
+        // Ignore storage restrictions.
+      }
+    }
+  }
 
   function showFeedback(message: string, tone: "ok" | "error"): void {
     if (!feedbackEl) return;
@@ -529,18 +606,30 @@ function initStoryBuilder(): void {
     renderAll();
   }
 
-  function getFilteredPickerPhotos(): BuilderPhoto[] {
+  function getSceneFilteredPickerPhotos(): BuilderPhoto[] {
     if (!pickerGalleryId) return [];
     const cached = galleryCache.get(pickerGalleryId);
     if (!cached) return [];
 
-    const needle = pickerSearch.trim().toLowerCase();
     return cached.photos.filter((p) => {
       if (pickerSceneFilter === "unassigned" && p.sceneId) return false;
       if (
         pickerSceneFilter !== "all" &&
         pickerSceneFilter !== "unassigned" &&
         p.sceneId !== pickerSceneFilter
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  function getFilteredPickerPhotos(): BuilderPhoto[] {
+    const needle = pickerSearch.trim().toLowerCase();
+    return getSceneFilteredPickerPhotos().filter((p) => {
+      if (
+        pickerOrientationFilter !== "all" &&
+        getPhotoOrientation(p.width, p.height) !== pickerOrientationFilter
       ) {
         return false;
       }
@@ -1136,6 +1225,7 @@ function initStoryBuilder(): void {
   function renderPickerScenesAndGrid(): void {
     if (!pickerScenePills || !pickerGrid) return;
     pickerScenePills.replaceChildren();
+    pickerOrientationPills?.replaceChildren();
     pickerGrid.replaceChildren();
 
     const hasAnyRow = story.blocks.some(
@@ -1224,6 +1314,55 @@ function initStoryBuilder(): void {
       );
     }
 
+    // Orientation filter pills (scoped to current folder)
+    if (pickerOrientationPills && photos.length > 0) {
+      const scenePhotos = getSceneFilteredPickerPhotos();
+      const orientationCounts = countPhotosByOrientation(scenePhotos);
+
+      const makeOrientationPill = (
+        id: PhotoOrientationFilter,
+        label: string,
+        count: number,
+      ) => {
+        const active = pickerOrientationFilter === id;
+        const btn = el(
+          "button",
+          [
+            "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition",
+            active
+              ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
+              : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+          ].join(" "),
+        );
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+        if (id !== "all") {
+          btn.appendChild(createOrientationGlyph(id, "size-3"));
+        }
+        btn.appendChild(document.createTextNode(`${label} (${count})`));
+        btn.addEventListener("click", () => {
+          pickerOrientationFilter = id;
+          renderPickerScenesAndGrid();
+        });
+        return btn;
+      };
+
+      pickerOrientationPills.appendChild(
+        makeOrientationPill("all", "All", orientationCounts.all),
+      );
+      pickerOrientationPills.appendChild(
+        makeOrientationPill("portrait", "Portrait", orientationCounts.portrait),
+      );
+      pickerOrientationPills.appendChild(
+        makeOrientationPill("landscape", "Landscape", orientationCounts.landscape),
+      );
+      if (orientationCounts.square > 0 || pickerOrientationFilter === "square") {
+        pickerOrientationPills.appendChild(
+          makeOrientationPill("square", "Square", orientationCounts.square),
+        );
+      }
+    }
+
     const filtered = getFilteredPickerPhotos();
     const usageCounts = countUsageByPhotoId();
     const unselectedInView = filtered.filter((p) => (usageCounts.get(p.id) ?? 0) === 0);
@@ -1256,6 +1395,8 @@ function initStoryBuilder(): void {
     for (const photo of filtered) {
       const usedCount = usageCounts.get(photo.id) ?? 0;
       const isCover = story.coverPhotoId === photo.id;
+      const orientation = getPhotoOrientation(photo.width, photo.height);
+      const orientationText = formatOrientationLabel(orientation);
 
       const card = el(
         "div",
@@ -1271,19 +1412,30 @@ function initStoryBuilder(): void {
       pickBtn.type = "button";
       pickBtn.title =
         pickerTarget.kind === "auto" && usedCount > 0
-          ? `Remove ${photo.filename} from story`
-          : `Add ${photo.filename} to story`;
+          ? `Remove ${photo.filename} from story · ${orientationText} (${photo.width}×${photo.height})`
+          : `Add ${photo.filename} to story · ${orientationText} (${photo.width}×${photo.height})`;
       pickBtn.addEventListener("click", () => handlePickerPhotoClick(photo));
 
-      const frame = el("div", "relative aspect-[4/3] bg-stone-100");
+      const frame = el("div", "editor-photo-frame aspect-[4/3]");
+      const stage = el("div", "editor-photo-stage");
       const img = el(
         "img",
-        "h-full w-full rounded-none object-cover transition duration-200 group-hover:scale-[1.03]",
+        "editor-photo-hover-zoom rounded-none transition duration-200 group-hover:scale-[1.03]",
       );
       img.src = adminThumbUrl(photo);
       img.alt = photo.altText ?? photo.filename;
       img.loading = "lazy";
-      frame.appendChild(img);
+      stage.appendChild(img);
+      frame.appendChild(stage);
+
+      // Orientation glyph badge
+      const orientBadge = el(
+        "span",
+        "pointer-events-none absolute bottom-1 right-1 inline-flex items-center justify-center rounded bg-stone-900/65 p-0.5 text-white/95 backdrop-blur-[2px]",
+      );
+      orientBadge.appendChild(createOrientationGlyph(orientation, "size-3"));
+      orientBadge.appendChild(el("span", "sr-only", orientationText));
+      frame.appendChild(orientBadge);
 
       // Badges
       if (usedCount > 0 || isCover) {
@@ -1344,6 +1496,7 @@ function initStoryBuilder(): void {
   async function loadPickerGallery(galleryId: string): Promise<void> {
     pickerGalleryId = galleryId || null;
     pickerSceneFilter = "all";
+    pickerOrientationFilter = "all";
     pickerError = null;
 
     if (!pickerGalleryId) {
@@ -1866,6 +2019,13 @@ function initStoryBuilder(): void {
   });
 
   // Picker drawer controls
+  for (const btn of pickerFitButtons) {
+    btn.addEventListener("click", () => {
+      const mode = normalizeThumbnailFitMode(btn.dataset.pickerFitBtn);
+      applyPickerThumbFit(mode, true);
+    });
+  }
+
   pickerGallerySelect?.addEventListener("change", () => {
     void loadPickerGallery(pickerGallerySelect.value);
   });
@@ -2017,6 +2177,17 @@ function initStoryBuilder(): void {
         flashButtonLabel(btn, ok ? "Copied CSS!" : "Copy failed");
       });
     });
+
+  // Restore shared Fill/Fit preference and render
+  let savedPickerFit: ThumbnailFitMode = "fill";
+  try {
+    savedPickerFit = normalizeThumbnailFitMode(
+      window.localStorage.getItem(THUMB_FIT_STORAGE_KEY),
+    );
+  } catch {
+    savedPickerFit = "fill";
+  }
+  applyPickerThumbFit(savedPickerFit, false);
 
   // Initial render
   renderAll();
