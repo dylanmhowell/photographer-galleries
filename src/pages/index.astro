@@ -1,0 +1,14 @@
+---
+import { requirePhotographer } from "../lib/request";
+
+try {
+  const { user, studio } = await requirePhotographer(Astro);
+  if (user && studio) {
+    return Astro.redirect("/app");
+  }
+} catch {
+  // Missing env/db config falls through cleanly to /login.
+}
+
+return Astro.redirect("/login");
+---

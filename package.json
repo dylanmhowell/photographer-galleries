@@ -1,0 +1,48 @@
+{
+  "name": "photographer-galleries",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source client photo galleries, instant ZIP downloads, favorites lists, and a visual blog layout builder on Cloudflare Workers + R2 + Neon Postgres.",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "check": "astro check",
+    "check:ts": "tsc --noEmit --incremental --tsBuildInfoFile .astro/tsconfig.tsbuildinfo",
+    "test": "node --import ./scripts/ts-loader.mjs --test tests/*.test.ts",
+    "preview": "astro preview",
+    "deploy": "astro build && cf deploy --prebuilt",
+    "deploy:demo": "astro build --mode demo && cf deploy --prebuilt",
+    "secrets:push": "node scripts/push-secrets.mjs",
+    "secrets:push:demo": "node scripts/push-secrets.mjs --demo",
+    "astro": "astro",
+    "generate-types": "cf workers types",
+    "db:generate": "drizzle-kit generate",
+    "db:push": "drizzle-kit push",
+    "db:push:demo": "node --env-file=.env.demo node_modules/drizzle-kit/bin.cjs push",
+    "db:studio": "drizzle-kit studio"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "^15.0.0",
+    "@neon/auth": "^0.10.0",
+    "@neon/config": "^1.20.0",
+    "@neondatabase/serverless": "^1.2.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "astro": "^7.5.3",
+    "drizzle-orm": "^0.45.4",
+    "nanoid": "^6.0.2",
+    "tailwindcss": "^4.3.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "cf": "^1.4.0",
+    "dotenv": "^18.0.10",
+    "drizzle-kit": "^0.31.11",
+    "typescript": "^6.0.3",
+    "wrangler": "^4.177.0"
+  }
+}

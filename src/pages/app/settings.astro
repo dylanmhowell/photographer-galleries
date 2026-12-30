@@ -1,0 +1,389 @@
+---
+import AppLayout from "../../layouts/AppLayout.astro";
+import {
+  BODY_FONTS,
+  brandCssVariables,
+  googleFontsHref,
+  HEADING_FONTS,
+  resolveBrand,
+} from "../../lib/brand";
+import { resolveError, resolveNotice } from "../../lib/notices";
+import { requirePhotographerOrRedirect } from "../../lib/request";
+import { resolveStudioName } from "../../lib/studio";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { studio } = auth;
+const studioName = resolveStudioName(studio);
+const brand = resolveBrand(studio);
+const brandFontsUrl = googleFontsHref(brand);
+const brandVars = brandCssVariables(brand);
+const renewalDollars =
+  studio.archiveRenewalPriceCents != null
+    ? (studio.archiveRenewalPriceCents / 100).toFixed(2).replace(/\.00$/, "")
+    : "";
+
+const error = resolveError(Astro.url.searchParams.get("error"));
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+---
+
+<AppLayout title="Studio & Branding" studioName={studioName}>
+  <link slot="head" rel="stylesheet" href={brandFontsUrl} />
+
+  <h1 class="page-title">Studio &amp; Branding</h1>
+  <p class="page-lede">
+    Match your client galleries to your studio identity and optionally connect your <code>photographer-crm</code> delivery webhook.
+  </p>
+
+  {
+    notice && (
+      <p class="mt-5 rounded-lg bg-teal-50 px-4 py-2.5 text-sm text-teal-900" role="status">
+        {notice}
+      </p>
+    )
+  }
+
+  {
+    error && (
+      <p class="mt-5 rounded-lg bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+        {error}
+      </p>
+    )
+  }
+
+  <div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+    <form class="grid gap-6" method="POST" action="/api/settings/studio">
+      <section class="panel grid gap-4">
+        <div>
+          <h2 class="font-display text-lg font-semibold">Studio profile</h2>
+          <p class="text-sm text-[var(--color-ink-muted)]">
+            Shown on client galleries, archive notices, and emails.
+          </p>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="field">
+            <label for="businessName">Studio / business name</label>
+            <input
+              id="businessName"
+              name="businessName"
+              type="text"
+              required
+              value={studio.businessName ?? studio.name}
+            />
+          </div>
+          <div class="field">
+            <label for="photographerName">Lead photographer name</label>
+            <input
+              id="photographerName"
+              name="photographerName"
+              type="text"
+              value={studio.photographerName ?? ""}
+            />
+          </div>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="field">
+            <label for="contactEmail">Contact email</label>
+            <input
+              id="contactEmail"
+              name="contactEmail"
+              type="email"
+              value={studio.contactEmail ?? ""}
+            />
+          </div>
+          <div class="field">
+            <label for="timezone">Timezone (IANA)</label>
+            <input
+              id="timezone"
+              name="timezone"
+              type="text"
+              required
+              value={studio.timezone}
+              placeholder="America/Denver"
+            />
+          </div>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="field">
+            <label for="websiteUrl">Website URL</label>
+            <input
+              id="websiteUrl"
+              name="websiteUrl"
+              type="text"
+              value={studio.websiteUrl ?? ""}
+              placeholder="https://yourdomain.com"
+            />
+          </div>
+          <div class="field">
+            <label for="instagramHandle">Instagram</label>
+            <input
+              id="instagramHandle"
+              name="instagramHandle"
+              type="text"
+              value={studio.instagramHandle ?? ""}
+              placeholder="@yourstudio"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section class="panel grid gap-4">
+        <div>
+          <h2 class="font-display text-lg font-semibold">Client gallery branding</h2>
+          <p class="text-sm text-[var(--color-ink-muted)]">
+            Uses the same curated font &amp; color tokens as <code>photographer-crm</code> so your client portal and galleries feel seamless.
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="brandLogoUrl">Studio logo URL (public HTTPS)</label>
+          <input
+            id="brandLogoUrl"
+            name="brandLogoUrl"
+            type="url"
+            value={studio.brandLogoUrl ?? ""}
+            placeholder="https://cdn.yourdomain.com/brand/logo.svg"
+          />
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-3">
+          <div class="field">
+            <label for="brandAccentColor">Accent color</label>
+            <div class="flex items-center gap-2">
+              <input
+                id="brandAccentColor"
+                name="brandAccentColor"
+                type="color"
+                value={brand.accentColor}
+              />
+              <code class="text-xs text-[var(--color-ink-muted)]">{brand.accentColor}</code>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="brandBackgroundColor">Page background</label>
+            <div class="flex items-center gap-2">
+              <input
+                id="brandBackgroundColor"
+                name="brandBackgroundColor"
+                type="color"
+                value={brand.backgroundColor}
+              />
+              <code class="text-xs text-[var(--color-ink-muted)]">{brand.backgroundColor}</code>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="defaultGalleryTheme">Default surface</label>
+            <select id="defaultGalleryTheme" name="defaultGalleryTheme">
+              <option value="light" selected={studio.defaultGalleryTheme === "light"}>
+                Light (editorial)
+              </option>
+              <option value="dark" selected={studio.defaultGalleryTheme === "dark"}>
+                Dark (moody)
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="field">
+            <label for="brandHeadingFont">Heading font</label>
+            <select id="brandHeadingFont" name="brandHeadingFont">
+              {HEADING_FONTS.map((font) => (
+                <option value={font.id} selected={brand.headingFont.id === font.id}>
+                  {font.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div class="field">
+            <label for="brandBodyFont">Body font</label>
+            <select id="brandBodyFont" name="brandBodyFont">
+              {BODY_FONTS.map((font) => (
+                <option value={font.id} selected={brand.bodyFont.id === font.id}>
+                  {font.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel grid gap-4">
+        <div>
+          <h2 class="font-display text-lg font-semibold">Default privacy &amp; archival</h2>
+          <p class="text-sm text-[var(--color-ink-muted)]">
+            Applied to new galleries (can be overridden per gallery for weddings vs. boudoir).
+          </p>
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-3">
+          <div class="field">
+            <label for="defaultPrivacyMode">Default privacy</label>
+            <select id="defaultPrivacyMode" name="defaultPrivacyMode">
+              <option value="standard" selected={studio.defaultPrivacyMode === "standard"}>
+                Standard (Link + Email)
+              </option>
+              <option value="password" selected={studio.defaultPrivacyMode === "password"}>
+                Password Protected
+              </option>
+              <option value="private" selected={studio.defaultPrivacyMode === "private"}>
+                Private (Client-only)
+              </option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="defaultExpiryMonths">Active duration (months)</label>
+            <input
+              id="defaultExpiryMonths"
+              name="defaultExpiryMonths"
+              type="number"
+              min="1"
+              max="120"
+              value={studio.defaultExpiryMonths}
+            />
+          </div>
+
+          <div class="field">
+            <label for="archiveRenewalDollars">Annual backup fee (USD)</label>
+            <input
+              id="archiveRenewalDollars"
+              name="archiveRenewalDollars"
+              type="number"
+              step="1"
+              min="0"
+              max="10000"
+              value={renewalDollars}
+              placeholder="35"
+            />
+          </div>
+        </div>
+
+        <label class="flex items-start gap-2.5 text-sm">
+          <input
+            type="checkbox"
+            name="defaultRequireGuestEmail"
+            class="mt-1"
+            checked={studio.defaultRequireGuestEmail}
+          />
+          <span>
+            <strong class="font-semibold">Ask guests for their email on standard galleries</strong>
+            <span class="block text-xs text-[var(--color-ink-muted)]">
+              No password creation — just an email for Favorites lists and gallery expiration notices.
+            </span>
+          </span>
+        </label>
+      </section>
+
+      <section class="panel grid gap-4">
+        <div>
+          <h2 class="font-display text-lg font-semibold">photographer-crm integration</h2>
+          <p class="text-sm text-[var(--color-ink-muted)]">
+            Optional. When set, clicking "Deliver to CRM" on a gallery sends its URL, cover photo, PIN, and expiration date straight to your CRM client portal.
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="crmWebhookUrl">CRM gallery webhook URL</label>
+          <input
+            id="crmWebhookUrl"
+            name="crmWebhookUrl"
+            type="url"
+            value={studio.crmWebhookUrl ?? ""}
+            placeholder="https://crm.yourdomain.com/api/webhooks/gallery"
+          />
+        </div>
+
+        <div class="field">
+          <label for="crmWebhookSecret">
+            CRM webhook Bearer secret
+            {studio.crmWebhookSecretEnc ? " (saved — enter new value to rotate)" : ""}
+          </label>
+          <input
+            id="crmWebhookSecret"
+            name="crmWebhookSecret"
+            type="password"
+            autocomplete="new-password"
+            placeholder={studio.crmWebhookSecretEnc ? "••••••••••••••••" : "GALLERY_WEBHOOK_SECRET"}
+          />
+        </div>
+
+        {
+          studio.crmWebhookSecretEnc && (
+            <label class="flex items-center gap-2 text-xs text-[var(--color-ink-muted)]">
+              <input type="checkbox" name="clearCrmSecret" />
+              Remove saved CRM webhook secret
+            </label>
+          )
+        }
+      </section>
+
+      <div>
+        <button class="btn btn-primary" type="submit">
+          Save studio settings
+        </button>
+      </div>
+    </form>
+
+    <aside class="lg:sticky lg:top-8">
+      <div class="panel">
+        <p class="text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
+          Client gallery preview
+        </p>
+        <div
+          class:list={[
+            "mt-3 overflow-hidden rounded-xl border p-6 text-center",
+            studio.defaultGalleryTheme === "dark"
+              ? "border-stone-800 bg-stone-950 text-stone-100"
+              : "border-[var(--color-line)] text-stone-900",
+          ]}
+          style={studio.defaultGalleryTheme === "dark" ? undefined : `${brandVars}; background: var(--color-paper);`}
+        >
+          {
+            brand.logoUrl ? (
+              <img
+                src={brand.logoUrl}
+                alt={studioName}
+                class="mx-auto mb-3 h-10 w-auto max-w-[9rem] object-contain"
+              />
+            ) : (
+              <p
+                class="text-xs font-semibold uppercase tracking-[0.18em] opacity-75"
+                style={`font-family: ${brand.bodyFont.family};`}
+              >
+                {studioName}
+              </p>
+            )
+          }
+          <h3
+            class="mt-2 text-2xl font-semibold tracking-tight"
+            style={`font-family: ${brand.headingFont.family};`}
+          >
+            Hannah &amp; Devon
+          </h3>
+          <p
+            class="mt-1 text-xs opacity-75"
+            style={`font-family: ${brand.bodyFont.family};`}
+          >
+            October 14, 2026 · Payette Lake, Idaho
+          </p>
+          <span
+            class="mt-4 inline-block rounded-lg px-4 py-2 text-xs font-semibold text-white"
+            style={`background: ${brand.accentColor}; font-family: ${brand.bodyFont.family};`}
+          >
+            Open gallery
+          </span>
+        </div>
+        <p class="mt-3 text-xs text-[var(--color-ink-muted)]">
+          Save settings to refresh the preview with newly selected fonts, colors, or logo.
+        </p>
+      </div>
+    </aside>
+  </div>
+</AppLayout>
