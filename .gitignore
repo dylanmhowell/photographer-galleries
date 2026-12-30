@@ -17,6 +17,7 @@ pnpm-debug.log*
 .env.local
 .env.production
 .env.demo
+.env.*.local
 .dev.vars
 
 # OS / editor files

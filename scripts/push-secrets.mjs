@@ -21,6 +21,7 @@ export const LOCAL_ONLY_KEYS = [
   "CF_DEMO_DOMAIN",
   "CF_DEMO_SESSION_KV_ID",
   "CF_DEMO_R2_BUCKET",
+  "CF_REMOTE_R2",
 ];
 
 // Never allow DEMO_* secrets to leak onto the live studio Worker.
