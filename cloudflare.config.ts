@@ -36,9 +36,22 @@ export default defineConfig(({ mode }) => {
   const r2BucketName = isDemo
     ? process.env.CF_DEMO_R2_BUCKET || "photographer-galleries-demo"
     : process.env.CF_R2_BUCKET || "photographer-galleries";
+  const rawRemoteR2 = process.env.CF_REMOTE_R2?.trim().toLowerCase();
+  const hasPresignedR2 = Boolean(
+    process.env.R2_ACCOUNT_ID?.trim() &&
+      process.env.R2_ACCESS_KEY_ID?.trim() &&
+      process.env.R2_SECRET_ACCESS_KEY?.trim() &&
+      process.env.R2_BUCKET_NAME?.trim(),
+  );
+  // Default to the real remote R2 bucket in local dev when S3 presigned upload
+  // credentials are set — otherwise uploads go to remote R2 while GALLERIES_BUCKET
+  // reads from an empty local Miniflare simulator and thumbnails 404.
   const remoteR2 =
-    process.env.CF_REMOTE_R2?.trim().toLowerCase() === "true" ||
-    process.env.CF_REMOTE_R2?.trim() === "1";
+    rawRemoteR2 === "true" || rawRemoteR2 === "1"
+      ? true
+      : rawRemoteR2 === "false" || rawRemoteR2 === "0"
+        ? false
+        : hasPresignedR2;
   const cronSchedule = resolveCronSchedule(process.env.CF_CRON_SCHEDULE, isDemo);
 
   return {
