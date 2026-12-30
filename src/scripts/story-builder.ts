@@ -11,11 +11,18 @@ import {
   resolveCustomMediaBaseUrl,
 } from "../lib/blog-export";
 import {
+  BLOG_LAYOUT_PRESET_META,
   BLOG_STORY_ROW_LAYOUTS,
+  type BlogLayoutPreset,
+  DEFAULT_BLOG_LAYOUT_PRESET,
   ROW_LAYOUT_LABELS,
   ROW_LAYOUT_SLOT_COUNT,
+  appendPhotosWithAutoLayout,
+  isBlogLayoutPreset,
   normalizeStorySlug,
   normalizeTagList,
+  reflowStoryBlocksWithPreset,
+  removePhotoAndReflow,
 } from "../lib/blog-stories";
 
 type BuilderPhoto = {
@@ -63,6 +70,7 @@ type StoryBuilderInitState = {
   appUrl: string;
   studioSlug: string;
   defaultBlogMediaBaseUrl: string;
+  initialPreset: BlogLayoutPreset | null;
   story: BuilderStory;
   galleries: BuilderGallerySummary[];
   initialPickerGalleryId: string | null;
@@ -179,14 +187,45 @@ function initStoryBuilder(): void {
     });
   }
 
+  function cloneBlocks(blocks: readonly BlogStoryBlock[]): BlogStoryBlock[] {
+    return blocks.map((b) =>
+      b.type === "row" ? { ...b, photoIds: [...b.photoIds] } : { ...b },
+    );
+  }
+
+  const presetStorageKey = `pg-story-preset:${story.id}`;
+  function loadInitialPreset(): BlogLayoutPreset {
+    if (init.initialPreset && isBlogLayoutPreset(init.initialPreset)) {
+      try {
+        window.localStorage.setItem(presetStorageKey, init.initialPreset);
+      } catch {
+        // Ignore storage errors in private browsing.
+      }
+      return init.initialPreset;
+    }
+    try {
+      const saved = window.localStorage.getItem(presetStorageKey);
+      if (isBlogLayoutPreset(saved)) return saved;
+    } catch {
+      // Ignore storage errors.
+    }
+    return DEFAULT_BLOG_LAYOUT_PRESET;
+  }
+
   let activeTab: "compose" | "preview" | "export" = "compose";
+  let activePreset: BlogLayoutPreset = loadInitialPreset();
+  let lastBlocksSnapshot: BlogStoryBlock[] | null = null;
+  const expandedCaptionBlockIds = new Set<string>(
+    story.blocks
+      .filter((b): b is Extract<BlogStoryBlock, { type: "row" }> => b.type === "row" && Boolean(b.caption?.trim()))
+      .map((b) => b.id),
+  );
   let pickerGalleryId: string | null = init.initialPickerGalleryId;
   let pickerSceneFilter = "all";
   let pickerSearch = "";
   let pickerLoading = false;
   let pickerError: string | null = null;
   let pickerTarget: PickerTarget = { kind: "auto" };
-  let quickAddLayout: BlogStoryRowLayout = "2-up";
   let exportImageMode: BlogExportImageMode = init.defaultBlogMediaBaseUrl
     ? "custom-cdn"
     : "hosted";
@@ -228,10 +267,14 @@ function initStoryBuilder(): void {
   const pickCoverBtn = root.querySelector<HTMLButtonElement>("[data-pick-cover-btn]");
   const clearCoverBtn = root.querySelector<HTMLButtonElement>("[data-clear-cover-btn]");
 
-  // Blocks canvas
+  // Blocks canvas & layout presets
   const blocksContainer = root.querySelector<HTMLElement>("[data-blocks-list]");
   const blockCountEl = root.querySelector<HTMLElement>("[data-block-count]");
   const photoCountEl = root.querySelector<HTMLElement>("[data-photo-count]");
+  const presetButtons = Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[data-layout-preset]"),
+  );
+  const undoLayoutBtn = root.querySelector<HTMLButtonElement>("[data-undo-layout-btn]");
 
   // Preview & Export containers
   const previewCanvas = root.querySelector<HTMLElement>("[data-preview-canvas]");
@@ -263,9 +306,8 @@ function initStoryBuilder(): void {
   const pickerGallerySelect = root.querySelector(
     "[data-picker-gallery-select]",
   ) as HTMLSelectElement | null;
-  const pickerQuickLayoutSelect = root.querySelector(
-    "[data-picker-quick-layout]",
-  ) as HTMLSelectElement | null;
+  const pickerAddAllBtn = root.querySelector<HTMLButtonElement>("[data-picker-add-all]");
+  const pickerClearRowsBtn = root.querySelector<HTMLButtonElement>("[data-picker-clear-rows]");
   const pickerScenePills = root.querySelector<HTMLElement>("[data-picker-scenes]");
   const pickerSearchInput = root.querySelector<HTMLInputElement>("[data-picker-search]");
   const pickerGrid = root.querySelector<HTMLElement>("[data-picker-grid]");
@@ -443,6 +485,73 @@ function initStoryBuilder(): void {
     }
   }
 
+  function renderLayoutPresets(): void {
+    presetButtons.forEach((btn) => {
+      const preset = btn.dataset.layoutPreset;
+      const isSelected = preset === activePreset;
+      btn.setAttribute("aria-checked", isSelected ? "true" : "false");
+      btn.className = isSelected
+        ? "grid cursor-pointer gap-1.5 border border-[var(--color-ink)] bg-stone-100/80 p-2 text-left ring-1 ring-[var(--color-ink)] transition"
+        : "grid cursor-pointer gap-1.5 border border-[var(--color-line)] bg-white p-2 text-left transition hover:border-[var(--color-ink)]/60";
+    });
+    if (undoLayoutBtn) {
+      undoLayoutBtn.hidden = !lastBlocksSnapshot;
+    }
+  }
+
+  function applyLayoutPreset(nextPreset: BlogLayoutPreset): void {
+    activePreset = nextPreset;
+    try {
+      window.localStorage.setItem(presetStorageKey, nextPreset);
+    } catch {
+      // Ignore storage errors.
+    }
+
+    const hasPhotos = story.blocks.some(
+      (b) => b.type === "row" && b.photoIds.length > 0,
+    );
+    if (hasPhotos) {
+      lastBlocksSnapshot = cloneBlocks(story.blocks);
+      story.blocks = reflowStoryBlocksWithPreset(
+        story.blocks,
+        photoById,
+        activePreset,
+        () => createBlockId(),
+      );
+      expandedCaptionBlockIds.clear();
+      pickerTarget = { kind: "auto" };
+      markDirty();
+      showFeedback(
+        `Applied ${BLOG_LAYOUT_PRESET_META[activePreset].label} layout. You can undo or edit any row anytime.`,
+        "ok",
+      );
+    }
+    renderAll();
+  }
+
+  function getFilteredPickerPhotos(): BuilderPhoto[] {
+    if (!pickerGalleryId) return [];
+    const cached = galleryCache.get(pickerGalleryId);
+    if (!cached) return [];
+
+    const needle = pickerSearch.trim().toLowerCase();
+    return cached.photos.filter((p) => {
+      if (pickerSceneFilter === "unassigned" && p.sceneId) return false;
+      if (
+        pickerSceneFilter !== "all" &&
+        pickerSceneFilter !== "unassigned" &&
+        p.sceneId !== pickerSceneFilter
+      ) {
+        return false;
+      }
+      if (needle) {
+        const hay = `${p.filename} ${p.altText ?? ""}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  }
+
   function renderPickerTargetBanner(): void {
     if (!pickerTargetBanner) return;
     pickerTargetBanner.replaceChildren();
@@ -456,7 +565,7 @@ function initStoryBuilder(): void {
       );
       const cancelBtn = el(
         "button",
-        "rounded border border-teal-700/30 bg-white px-2 py-0.5 text-[11px] font-semibold text-teal-900 hover:bg-teal-50",
+        "border border-teal-700/30 bg-white px-2 py-0.5 text-[11px] font-semibold text-teal-900 hover:bg-teal-50",
         "Cancel",
       );
       cancelBtn.type = "button";
@@ -468,7 +577,7 @@ function initStoryBuilder(): void {
       });
       appendChildren(row, msg, cancelBtn);
       pickerTargetBanner.className =
-        "rounded-lg border border-teal-700/30 bg-teal-50/80 px-3 py-2";
+        "border border-teal-700/30 bg-teal-50/80 px-3 py-2";
       pickerTargetBanner.appendChild(row);
       return;
     }
@@ -488,7 +597,7 @@ function initStoryBuilder(): void {
         );
         const doneBtn = el(
           "button",
-          "rounded border border-teal-700/30 bg-white px-2 py-0.5 text-[11px] font-semibold text-teal-900 hover:bg-teal-50",
+          "border border-teal-700/30 bg-white px-2 py-0.5 text-[11px] font-semibold text-teal-900 hover:bg-teal-50",
           "Done",
         );
         doneBtn.type = "button";
@@ -499,15 +608,16 @@ function initStoryBuilder(): void {
         });
         appendChildren(row, msg, doneBtn);
         pickerTargetBanner.className =
-          "rounded-lg border border-teal-700/30 bg-teal-50/80 px-3 py-2";
+          "border border-teal-700/30 bg-teal-50/80 px-3 py-2";
         pickerTargetBanner.appendChild(row);
         return;
       }
     }
 
+    const presetLabel = BLOG_LAYOUT_PRESET_META[activePreset].label;
     pickerTargetBanner.className =
-      "rounded-lg border border-[var(--color-line)] bg-stone-50 px-3 py-2 text-xs text-[var(--color-ink-muted)]";
-    pickerTargetBanner.textContent = `Quick-add mode: clicking a photo creates a ${quickAddLayout} row (or click any slot on the left to target it).`;
+      "border border-[var(--color-line)] bg-stone-50 px-3 py-2 text-xs text-[var(--color-ink-muted)]";
+    pickerTargetBanner.textContent = `Auto-build (${presetLabel}): click photos below to add or remove them — your layout builds automatically.`;
   }
 
   function renderBlocks(): void {
@@ -517,15 +627,15 @@ function initStoryBuilder(): void {
     if (story.blocks.length === 0) {
       const empty = el(
         "div",
-        "rounded-xl border border-dashed border-[var(--color-line)] bg-white/70 px-6 py-10 text-center",
+        "border border-dashed border-[var(--color-line)] bg-white px-6 py-12 text-center",
       );
       appendChildren(
         empty,
-        el("p", "font-display text-base font-semibold", "Your story canvas is empty"),
+        el("p", "font-display text-base font-semibold", "Pick photos to build your blog"),
         el(
           "p",
           "mt-1 text-sm text-[var(--color-ink-muted)]",
-          "Add a photo row, heading, or text block above — or click photos directly in the gallery drawer to start building.",
+          `Click photos in the gallery drawer (or click "Add all in view") and rows will arrange themselves in the ${BLOG_LAYOUT_PRESET_META[activePreset].label} layout.`,
         ),
       );
       blocksContainer.appendChild(empty);
@@ -533,29 +643,32 @@ function initStoryBuilder(): void {
     }
 
     story.blocks.forEach((block, index) => {
+      const isRow = block.type === "row";
       const card = el(
         "article",
-        "rounded-xl border border-[var(--color-line)] bg-white p-4 shadow-xs",
+        isRow
+          ? "border border-[var(--color-line)]/80 bg-white p-2.5"
+          : "border border-[var(--color-line)] bg-white p-3.5",
       );
 
       // Block top bar
       const topBar = el(
         "div",
-        "flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-line)] pb-3",
+        "flex flex-wrap items-center justify-between gap-2 pb-2",
       );
       const leftMeta = el("div", "flex flex-wrap items-center gap-2");
       leftMeta.appendChild(
         el(
           "span",
-          "rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-700",
-          `#${index + 1} · ${block.type === "row" ? "Photo Row" : block.type === "heading" ? "Heading" : "Text"}`,
+          "text-[11px] font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]",
+          `#${index + 1} · ${block.type === "row" ? "Row" : block.type === "heading" ? "Heading" : "Text"}`,
         ),
       );
 
       if (block.type === "row") {
         const layoutSelect = el(
           "select",
-          "rounded-md border border-[var(--color-line)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--color-ink)]",
+          "border border-[var(--color-line)] bg-white px-2 py-0.5 text-xs font-medium text-[var(--color-ink)]",
         );
         layoutSelect.setAttribute("aria-label", `Layout for row ${index + 1}`);
         for (const layout of BLOG_STORY_ROW_LAYOUTS) {
@@ -585,7 +698,7 @@ function initStoryBuilder(): void {
       } else if (block.type === "heading") {
         const levelSelect = el(
           "select",
-          "rounded-md border border-[var(--color-line)] bg-white px-2 py-1 text-xs font-semibold",
+          "border border-[var(--color-line)] bg-white px-2 py-0.5 text-xs font-semibold",
         );
         levelSelect.setAttribute("aria-label", "Heading level");
         for (const lvl of [2, 3] as const) {
@@ -603,9 +716,33 @@ function initStoryBuilder(): void {
       }
 
       const actions = el("div", "flex items-center gap-1");
+
+      if (block.type === "row") {
+        const hasCaptionOpen =
+          expandedCaptionBlockIds.has(block.id) || Boolean(block.caption?.trim());
+        if (!hasCaptionOpen) {
+          const addCaptionBtn = el(
+            "button",
+            "border border-[var(--color-line)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+            "+ Caption",
+          );
+          addCaptionBtn.type = "button";
+          addCaptionBtn.title = "Add an optional caption to this row";
+          addCaptionBtn.addEventListener("click", () => {
+            expandedCaptionBlockIds.add(block.id);
+            renderBlocks();
+            const input = blocksContainer?.querySelector<HTMLInputElement>(
+              `[data-caption-input="${block.id}"]`,
+            );
+            input?.focus();
+          });
+          actions.appendChild(addCaptionBtn);
+        }
+      }
+
       const upBtn = el(
         "button",
-        "rounded-md border border-[var(--color-line)] px-2 py-1 text-xs font-semibold text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] disabled:opacity-40",
+        "border border-[var(--color-line)] px-1.5 py-0.5 text-xs font-semibold text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] disabled:opacity-40",
         "↑",
       );
       upBtn.type = "button";
@@ -621,7 +758,7 @@ function initStoryBuilder(): void {
 
       const downBtn = el(
         "button",
-        "rounded-md border border-[var(--color-line)] px-2 py-1 text-xs font-semibold text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] disabled:opacity-40",
+        "border border-[var(--color-line)] px-1.5 py-0.5 text-xs font-semibold text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] disabled:opacity-40",
         "↓",
       );
       downBtn.type = "button";
@@ -637,7 +774,7 @@ function initStoryBuilder(): void {
 
       const delBtn = el(
         "button",
-        "rounded-md border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50",
+        "border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50",
         "Remove",
       );
       delBtn.type = "button";
@@ -645,6 +782,7 @@ function initStoryBuilder(): void {
         if (pickerTarget.kind === "slot" && pickerTarget.blockId === block.id) {
           pickerTarget = { kind: "auto" };
         }
+        expandedCaptionBlockIds.delete(block.id);
         story.blocks.splice(index, 1);
         markDirty();
         renderAll();
@@ -660,28 +798,49 @@ function initStoryBuilder(): void {
         const slotsWrap = buildRowSlotsEditor(block, slotCount);
         card.appendChild(slotsWrap);
 
-        const captionInput = el(
-          "input",
-          "mt-3 w-full rounded-lg border border-[var(--color-line)] bg-[var(--color-paper)]/50 px-3 py-1.5 text-sm placeholder:text-[var(--color-ink-muted)]",
-        );
-        captionInput.type = "text";
-        captionInput.placeholder = "Optional row caption…";
-        captionInput.value = block.caption ?? "";
-        captionInput.addEventListener("input", () => {
-          const val = captionInput.value;
-          if (val.trim()) {
-            block.caption = val;
-          } else {
+        // Captions are omitted by default; only show input when explicitly toggled or already set.
+        if (expandedCaptionBlockIds.has(block.id) || Boolean(block.caption?.trim())) {
+          const captionRow = el("div", "mt-2 flex items-center gap-1.5");
+          const captionInput = el(
+            "input",
+            "w-full border border-[var(--color-line)] bg-[var(--color-paper)]/50 px-2.5 py-1 text-sm placeholder:text-[var(--color-ink-muted)]",
+          );
+          captionInput.type = "text";
+          captionInput.dataset.captionInput = block.id;
+          captionInput.placeholder = "Row caption…";
+          captionInput.value = block.caption ?? "";
+          captionInput.addEventListener("input", () => {
+            const val = captionInput.value;
+            if (val.trim()) {
+              block.caption = val;
+            } else {
+              delete block.caption;
+            }
+            markDirty();
+            updateExportAndPreviewIfActive();
+          });
+
+          const clearCaptionBtn = el(
+            "button",
+            "shrink-0 border border-[var(--color-line)] px-2 py-1 text-xs font-semibold text-[var(--color-ink-muted)] hover:text-rose-700",
+            "×",
+          );
+          clearCaptionBtn.type = "button";
+          clearCaptionBtn.title = "Remove row caption";
+          clearCaptionBtn.addEventListener("click", () => {
             delete block.caption;
-          }
-          markDirty();
-          updateExportAndPreviewIfActive();
-        });
-        card.appendChild(captionInput);
+            expandedCaptionBlockIds.delete(block.id);
+            markDirty();
+            renderAll();
+          });
+
+          appendChildren(captionRow, captionInput, clearCaptionBtn);
+          card.appendChild(captionRow);
+        }
       } else if (block.type === "heading") {
         const input = el(
           "input",
-          "mt-3 w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 font-display text-lg font-semibold",
+          "w-full border border-[var(--color-line)] bg-white px-3 py-2 font-display text-lg font-semibold",
         );
         input.type = "text";
         input.placeholder = "Section heading (e.g. Golden Hour Portraits by the Lake)";
@@ -695,7 +854,7 @@ function initStoryBuilder(): void {
       } else {
         const textarea = el(
           "textarea",
-          "mt-3 w-full rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm leading-relaxed",
+          "w-full border border-[var(--color-line)] bg-white px-3 py-2 text-sm leading-relaxed",
         );
         textarea.rows = 4;
         textarea.placeholder = "Write story copy in Markdown…";
@@ -716,7 +875,10 @@ function initStoryBuilder(): void {
     block: Extract<BlogStoryBlock, { type: "row" }>,
     slotCount: number,
   ): HTMLElement {
-    const createSlotNode = (slotIndex: number, tall = false): HTMLElement => {
+    const createSlotNode = (
+      slotIndex: number,
+      opts: { primary?: boolean; stacked?: boolean } = {},
+    ): HTMLElement => {
       const photoId = block.photoIds[slotIndex];
       const photo = photoId ? photoById.get(photoId) ?? null : null;
       const isTargeted =
@@ -724,16 +886,24 @@ function initStoryBuilder(): void {
         pickerTarget.blockId === block.id &&
         pickerTarget.slotIndex === slotIndex;
 
-      const slotEl = el(
-        "div",
-        [
-          "relative overflow-hidden rounded-lg border transition",
-          tall ? "min-h-[13rem] h-full" : "min-h-[8rem]",
-          isTargeted
-            ? "border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/30 bg-teal-50/40"
-            : "border-[var(--color-line)] bg-stone-50",
-        ].join(" "),
-      );
+      const ar = photo
+        ? Number((photo.width / Math.max(1, photo.height)).toFixed(4))
+        : 1.5;
+
+      const slotClasses = [
+        "pg-story-cell group relative overflow-hidden rounded-none transition",
+        opts.primary ? "pg-story-primary" : "",
+        isTargeted
+          ? "ring-2 ring-inset ring-[var(--color-accent)] bg-teal-50/40"
+          : photo
+            ? "bg-stone-100"
+            : "border border-dashed border-[var(--color-line)] bg-stone-50",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      const slotEl = el("div", slotClasses);
+      slotEl.style.setProperty("--pg-ar", String(ar));
 
       if (photo) {
         const imgBtn = el(
@@ -741,27 +911,23 @@ function initStoryBuilder(): void {
           "block h-full w-full cursor-pointer text-left",
         );
         imgBtn.type = "button";
-        imgBtn.title = "Click to replace this slot from the gallery drawer";
+        imgBtn.title = "Click to replace this photo from the gallery drawer";
         imgBtn.addEventListener("click", () => {
           pickerTarget = { kind: "slot", blockId: block.id, slotIndex };
           renderPickerTargetBanner();
           renderBlocks();
         });
 
-        const img = el(
-          "img",
-          tall
-            ? "h-full min-h-[13rem] w-full object-cover"
-            : "aspect-[4/3] h-full w-full object-cover",
-        );
-        img.src = adminThumbUrl(photo);
+        const img = el("img", "block h-full w-full rounded-none object-cover");
+        img.src = adminWebUrl(photo);
         img.alt = photo.altText ?? photo.filename;
+        img.loading = "lazy";
         imgBtn.appendChild(img);
         slotEl.appendChild(imgBtn);
 
         const overlay = el(
           "div",
-          "absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-stone-950/85 via-stone-950/55 to-transparent px-2 pb-1.5 pt-5 text-white",
+          "absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-stone-950/80 via-stone-950/40 to-transparent px-2 pb-1.5 pt-5 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100",
         );
         const nameSpan = el("span", "truncate text-[11px] font-medium", photo.filename);
         const controls = el("div", "flex shrink-0 items-center gap-1");
@@ -769,7 +935,7 @@ function initStoryBuilder(): void {
         if (slotIndex > 0) {
           const swapLeft = el(
             "button",
-            "rounded bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold hover:bg-white/35",
+            "bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold hover:bg-white/35",
             "←",
           );
           swapLeft.type = "button";
@@ -788,7 +954,7 @@ function initStoryBuilder(): void {
         if (slotIndex < block.photoIds.length - 1) {
           const swapRight = el(
             "button",
-            "rounded bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold hover:bg-white/35",
+            "bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold hover:bg-white/35",
             "→",
           );
           swapRight.type = "button";
@@ -806,7 +972,7 @@ function initStoryBuilder(): void {
 
         const removeBtn = el(
           "button",
-          "rounded bg-rose-600/90 px-1.5 py-0.5 text-[11px] font-semibold hover:bg-rose-500",
+          "bg-rose-600/90 px-1.5 py-0.5 text-[11px] font-semibold hover:bg-rose-500",
           "×",
         );
         removeBtn.type = "button";
@@ -814,7 +980,11 @@ function initStoryBuilder(): void {
         removeBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           block.photoIds.splice(slotIndex, 1);
-          pickerTarget = { kind: "slot", blockId: block.id, slotIndex: Math.min(slotIndex, block.photoIds.length) };
+          pickerTarget = {
+            kind: "slot",
+            blockId: block.id,
+            slotIndex: Math.min(slotIndex, block.photoIds.length),
+          };
           markDirty();
           renderAll();
         });
@@ -825,7 +995,10 @@ function initStoryBuilder(): void {
       } else {
         const emptyBtn = el(
           "button",
-          "flex h-full min-h-[8rem] w-full flex-col items-center justify-center gap-1 p-3 text-center text-xs transition hover:bg-teal-50/50",
+          [
+            "flex h-full w-full flex-col items-center justify-center gap-1 p-3 text-center text-xs transition hover:bg-teal-50/50",
+            opts.primary ? "min-h-[14rem]" : "min-h-[8rem]",
+          ].join(" "),
         );
         emptyBtn.type = "button";
         appendChildren(
@@ -854,32 +1027,34 @@ function initStoryBuilder(): void {
       return slotEl;
     };
 
-    const wrapper = el("div", "mt-3");
+    const wrapper = el("div", `pg-layout-${block.layout}`);
 
     if (block.layout === "1-left-2-right") {
-      const grid = el("div", "grid gap-2 sm:grid-cols-[1.35fr_1fr]");
-      grid.appendChild(createSlotNode(0, true));
-      const stack = el("div", "grid gap-2");
-      appendChildren(stack, createSlotNode(1), createSlotNode(2));
+      const grid = el("div", "pg-story-grid pg-story-collage-1-2");
+      grid.appendChild(createSlotNode(0, { primary: true }));
+      const stack = el("div", "pg-story-stack");
+      appendChildren(
+        stack,
+        createSlotNode(1, { stacked: true }),
+        createSlotNode(2, { stacked: true }),
+      );
       grid.appendChild(stack);
       wrapper.appendChild(grid);
     } else if (block.layout === "2-left-1-right") {
-      const grid = el("div", "grid gap-2 sm:grid-cols-[1fr_1.35fr]");
-      const stack = el("div", "grid gap-2");
-      appendChildren(stack, createSlotNode(0), createSlotNode(1));
+      const grid = el("div", "pg-story-grid pg-story-collage-2-1");
+      const stack = el("div", "pg-story-stack");
+      appendChildren(
+        stack,
+        createSlotNode(0, { stacked: true }),
+        createSlotNode(1, { stacked: true }),
+      );
       grid.appendChild(stack);
-      grid.appendChild(createSlotNode(2, true));
+      grid.appendChild(createSlotNode(2, { primary: true }));
       wrapper.appendChild(grid);
     } else {
-      const cols =
-        slotCount === 1
-          ? "grid gap-2 grid-cols-1"
-          : slotCount === 2
-            ? "grid gap-2 sm:grid-cols-2"
-            : "grid gap-2 sm:grid-cols-3";
-      const grid = el("div", cols);
+      const grid = el("div", "pg-story-grid");
       for (let i = 0; i < slotCount; i += 1) {
-        grid.appendChild(createSlotNode(i, slotCount === 1));
+        grid.appendChild(createSlotNode(i));
       }
       wrapper.appendChild(grid);
     }
@@ -922,6 +1097,9 @@ function initStoryBuilder(): void {
         } else {
           pickerTarget = { kind: "auto" };
         }
+        if (!story.coverPhotoId) {
+          story.coverPhotoId = photo.id;
+        }
         markDirty();
         renderAll();
         return;
@@ -929,16 +1107,27 @@ function initStoryBuilder(): void {
       pickerTarget = { kind: "auto" };
     }
 
-    // Auto mode: create a new row with `quickAddLayout`, and if it has >1 slots, target slot 1.
-    const newBlock: Extract<BlogStoryBlock, { type: "row" }> = {
-      id: createBlockId(),
-      type: "row",
-      layout: quickAddLayout,
-      photoIds: [photo.id],
-    };
-    story.blocks.push(newBlock);
-    if (ROW_LAYOUT_SLOT_COUNT[quickAddLayout] > 1) {
-      pickerTarget = { kind: "slot", blockId: newBlock.id, slotIndex: 1 };
+    // Auto-build mode: toggle photo in/out of the story and self-build rows using activePreset.
+    const usage = countUsageByPhotoId();
+    if ((usage.get(photo.id) ?? 0) > 0) {
+      story.blocks = removePhotoAndReflow(
+        story.blocks,
+        photo.id,
+        photoById,
+        activePreset,
+        () => createBlockId(),
+      );
+    } else {
+      story.blocks = appendPhotosWithAutoLayout(
+        story.blocks,
+        [photo.id],
+        photoById,
+        activePreset,
+        () => createBlockId(),
+      );
+      if (!story.coverPhotoId) {
+        story.coverPhotoId = photo.id;
+      }
     }
     markDirty();
     renderAll();
@@ -949,8 +1138,19 @@ function initStoryBuilder(): void {
     pickerScenePills.replaceChildren();
     pickerGrid.replaceChildren();
 
+    const hasAnyRow = story.blocks.some(
+      (b) => b.type === "row" && b.photoIds.length > 0,
+    );
+    if (pickerClearRowsBtn) {
+      pickerClearRowsBtn.hidden = !hasAnyRow;
+    }
+
     if (!pickerGalleryId) {
       if (pickerCountEl) pickerCountEl.textContent = "0 photos";
+      if (pickerAddAllBtn) {
+        pickerAddAllBtn.disabled = true;
+        pickerAddAllBtn.textContent = "Add all in view";
+      }
       pickerGrid.appendChild(
         el(
           "p",
@@ -962,6 +1162,7 @@ function initStoryBuilder(): void {
     }
 
     if (pickerLoading) {
+      if (pickerAddAllBtn) pickerAddAllBtn.disabled = true;
       pickerGrid.appendChild(
         el(
           "p",
@@ -973,10 +1174,11 @@ function initStoryBuilder(): void {
     }
 
     if (pickerError) {
+      if (pickerAddAllBtn) pickerAddAllBtn.disabled = true;
       pickerGrid.appendChild(
         el(
           "p",
-          "col-span-full rounded-lg bg-rose-50 p-3 text-center text-xs text-rose-800",
+          "col-span-full bg-rose-50 p-3 text-center text-xs text-rose-800",
           pickerError,
         ),
       );
@@ -1022,25 +1224,20 @@ function initStoryBuilder(): void {
       );
     }
 
-    const needle = pickerSearch.trim().toLowerCase();
-    const filtered = photos.filter((p) => {
-      if (pickerSceneFilter === "unassigned" && p.sceneId) return false;
-      if (
-        pickerSceneFilter !== "all" &&
-        pickerSceneFilter !== "unassigned" &&
-        p.sceneId !== pickerSceneFilter
-      ) {
-        return false;
-      }
-      if (needle) {
-        const hay = `${p.filename} ${p.altText ?? ""}`.toLowerCase();
-        if (!hay.includes(needle)) return false;
-      }
-      return true;
-    });
+    const filtered = getFilteredPickerPhotos();
+    const usageCounts = countUsageByPhotoId();
+    const unselectedInView = filtered.filter((p) => (usageCounts.get(p.id) ?? 0) === 0);
 
     if (pickerCountEl) {
       pickerCountEl.textContent = `${filtered.length} ${filtered.length === 1 ? "photo" : "photos"}`;
+    }
+
+    if (pickerAddAllBtn) {
+      pickerAddAllBtn.disabled = unselectedInView.length === 0;
+      pickerAddAllBtn.textContent =
+        unselectedInView.length > 0
+          ? `Add all in view (${unselectedInView.length})`
+          : "All in view added";
     }
 
     if (filtered.length === 0) {
@@ -1056,8 +1253,6 @@ function initStoryBuilder(): void {
       return;
     }
 
-    const usageCounts = countUsageByPhotoId();
-
     for (const photo of filtered) {
       const usedCount = usageCounts.get(photo.id) ?? 0;
       const isCover = story.coverPhotoId === photo.id;
@@ -1065,22 +1260,25 @@ function initStoryBuilder(): void {
       const card = el(
         "div",
         [
-          "group relative overflow-hidden rounded-lg border bg-white transition",
+          "group relative overflow-hidden rounded-none border bg-white transition",
           usedCount > 0 || isCover
-            ? "border-[var(--color-accent)]/60"
-            : "border-[var(--color-line)] hover:border-[var(--color-accent)]",
+            ? "border-[var(--color-ink)]"
+            : "border-[var(--color-line)] hover:border-[var(--color-ink)]/60",
         ].join(" "),
       );
 
       const pickBtn = el("button", "block w-full cursor-pointer text-left");
       pickBtn.type = "button";
-      pickBtn.title = `Add ${photo.filename} to story`;
+      pickBtn.title =
+        pickerTarget.kind === "auto" && usedCount > 0
+          ? `Remove ${photo.filename} from story`
+          : `Add ${photo.filename} to story`;
       pickBtn.addEventListener("click", () => handlePickerPhotoClick(photo));
 
       const frame = el("div", "relative aspect-[4/3] bg-stone-100");
       const img = el(
         "img",
-        "h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]",
+        "h-full w-full rounded-none object-cover transition duration-200 group-hover:scale-[1.03]",
       );
       img.src = adminThumbUrl(photo);
       img.alt = photo.altText ?? photo.filename;
@@ -1089,12 +1287,12 @@ function initStoryBuilder(): void {
 
       // Badges
       if (usedCount > 0 || isCover) {
-        const badgeStack = el("div", "absolute left-1.5 top-1.5 flex flex-wrap gap-1");
+        const badgeStack = el("div", "absolute left-1 top-1 flex flex-wrap gap-1");
         if (isCover) {
           badgeStack.appendChild(
             el(
               "span",
-              "rounded-full bg-stone-900/85 px-1.5 py-0.5 text-[10px] font-semibold text-white",
+              "bg-stone-900/90 px-1.5 py-0.5 text-[10px] font-semibold text-white",
               "Cover",
             ),
           );
@@ -1103,8 +1301,8 @@ function initStoryBuilder(): void {
           badgeStack.appendChild(
             el(
               "span",
-              "rounded-full bg-[var(--color-accent)] px-1.5 py-0.5 text-[10px] font-semibold text-white",
-              usedCount > 1 ? `Used ×${usedCount}` : "Used",
+              "bg-[var(--color-accent)] px-1.5 py-0.5 text-[10px] font-semibold text-white",
+              usedCount > 1 ? `✓ ×${usedCount}` : "✓ Added",
             ),
           );
         }
@@ -1229,8 +1427,8 @@ function initStoryBuilder(): void {
 
     const cover = story.coverPhotoId ? photoById.get(story.coverPhotoId) : null;
     if (cover) {
-      const heroWrap = el("div", "mt-5 overflow-hidden rounded-lg bg-stone-100");
-      const heroImg = el("img", "w-full h-auto block");
+      const heroWrap = el("div", "mt-6 overflow-hidden rounded-none bg-stone-100");
+      const heroImg = el("img", "block h-auto w-full rounded-none");
       heroImg.src = adminWebUrl(cover);
       heroImg.alt = cover.altText ?? cover.filename;
       heroWrap.appendChild(heroImg);
@@ -1392,6 +1590,7 @@ function initStoryBuilder(): void {
 
   function renderAll(): void {
     updateHeaderIndicators();
+    renderLayoutPresets();
     renderCoverPreview();
     renderPickerTargetBanner();
     renderBlocks();
@@ -1646,14 +1845,71 @@ function initStoryBuilder(): void {
       renderAll();
     });
 
+  // Layout preset cards & undo
+  presetButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = btn.dataset.layoutPreset;
+      if (isBlogLayoutPreset(preset)) {
+        applyLayoutPreset(preset);
+      }
+    });
+  });
+
+  undoLayoutBtn?.addEventListener("click", () => {
+    if (!lastBlocksSnapshot) return;
+    story.blocks = cloneBlocks(lastBlocksSnapshot);
+    lastBlocksSnapshot = null;
+    pickerTarget = { kind: "auto" };
+    markDirty();
+    showFeedback("Restored previous layout.", "ok");
+    renderAll();
+  });
+
   // Picker drawer controls
   pickerGallerySelect?.addEventListener("change", () => {
     void loadPickerGallery(pickerGallerySelect.value);
   });
 
-  pickerQuickLayoutSelect?.addEventListener("change", () => {
-    quickAddLayout = pickerQuickLayoutSelect.value as BlogStoryRowLayout;
-    renderPickerTargetBanner();
+  pickerAddAllBtn?.addEventListener("click", () => {
+    const filtered = getFilteredPickerPhotos();
+    const usage = countUsageByPhotoId();
+    const toAdd = filtered.filter((p) => (usage.get(p.id) ?? 0) === 0);
+    if (toAdd.length === 0) return;
+
+    lastBlocksSnapshot = cloneBlocks(story.blocks);
+    for (const p of toAdd) photoById.set(p.id, p);
+
+    story.blocks = appendPhotosWithAutoLayout(
+      story.blocks,
+      toAdd.map((p) => p.id),
+      photoById,
+      activePreset,
+      () => createBlockId(),
+    );
+
+    if (!story.coverPhotoId) {
+      const firstLandscape = toAdd.find((p) => p.width >= p.height);
+      story.coverPhotoId = (firstLandscape ?? toAdd[0])!.id;
+    }
+
+    pickerTarget = { kind: "auto" };
+    markDirty();
+    showFeedback(
+      `Built ${BLOG_LAYOUT_PRESET_META[activePreset].label} layout with ${toAdd.length} ${toAdd.length === 1 ? "photo" : "photos"}.`,
+      "ok",
+    );
+    renderAll();
+  });
+
+  pickerClearRowsBtn?.addEventListener("click", () => {
+    if (!story.blocks.some((b) => b.type === "row")) return;
+    lastBlocksSnapshot = cloneBlocks(story.blocks);
+    story.blocks = story.blocks.filter((b) => b.type !== "row");
+    expandedCaptionBlockIds.clear();
+    pickerTarget = { kind: "auto" };
+    markDirty();
+    showFeedback("Cleared photo rows. Click Undo layout change to restore.", "ok");
+    renderAll();
   });
 
   pickerSearchInput?.addEventListener("input", () => {

@@ -3,7 +3,10 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import Icon from "../../../components/Icon.astro";
 import { blogStories, galleries, photos, scenes } from "../../../db/schema";
 import AppLayout from "../../../layouts/AppLayout.astro";
-import { extractStoryPhotoIds } from "../../../lib/blog-stories";
+import {
+  extractStoryPhotoIds,
+  isBlogLayoutPreset,
+} from "../../../lib/blog-stories";
 import { loadStudioPhotosByIds } from "../../../lib/blog-stories-db";
 import { isDemoUserEmail } from "../../../lib/env";
 import { resolveError, resolveNotice } from "../../../lib/notices";
@@ -97,12 +100,15 @@ const isDemo = isDemoUserEmail(user.email, env);
 const error = resolveError(Astro.url.searchParams.get("error"));
 const notice = resolveNotice(Astro.url.searchParams.get("notice"));
 const pubDateValue = story.pubDate ? story.pubDate.toISOString().slice(0, 10) : "";
+const rawPresetParam = Astro.url.searchParams.get("preset");
+const initialPreset = isBlogLayoutPreset(rawPresetParam) ? rawPresetParam : null;
 
 const builderState = {
   isDemo,
   appUrl: env.APP_URL,
   studioSlug: studio.slug,
   defaultBlogMediaBaseUrl: studio.blogMediaBaseUrl ?? "",
+  initialPreset,
   story: {
     id: story.id,
     title: story.title,
@@ -373,7 +379,7 @@ const builderState = {
               <div class="flex items-center gap-2.5">
                 <div
                   data-cover-box
-                  class="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-md border border-[var(--color-line)] bg-stone-100"
+                  class="grid h-12 w-16 shrink-0 place-items-center overflow-hidden border border-[var(--color-line)] bg-stone-100"
                 ></div>
                 <div class="flex flex-wrap gap-1.5">
                   <button
@@ -423,36 +429,155 @@ const builderState = {
 
         <!-- Visual Block Builder -->
         <div class="panel grid gap-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 class="font-display text-lg font-semibold">Story layout blocks</h2>
+              <h2 class="font-display text-lg font-semibold">Layout style</h2>
               <p class="text-xs text-[var(--color-ink-muted)]">
-                Add photo rows or editorial copy, click any slot to target it, then choose photos from the gallery drawer.
+                Select a layout style, then pick photos from the gallery drawer to self-build. You can change or edit it at any time.
               </p>
             </div>
+            <button
+              type="button"
+              data-undo-layout-btn
+              hidden
+              class="btn btn-secondary py-1 text-xs"
+            >
+              Undo layout change
+            </button>
           </div>
 
-          <div class="flex flex-wrap gap-1.5 rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)]/70 p-2">
-            <button type="button" data-add-row="1-up" class="btn btn-secondary py-1.5 text-xs">
-              + 1-up Row
+          <div
+            class="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+            role="radiogroup"
+            aria-label="Blog layout style"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked="true"
+              data-layout-preset="single"
+              class="grid cursor-pointer gap-1.5 border border-[var(--color-line)] bg-white p-2 text-left transition hover:border-[var(--color-ink)]/60"
+            >
+              <span class="text-xs font-semibold">Single</span>
+              <span class="grid gap-1 bg-[var(--color-paper)] p-1.5" aria-hidden="true">
+                <span class="block h-5 bg-stone-400/75"></span>
+                <span class="grid grid-cols-2 gap-1">
+                  <span class="block h-7 bg-stone-400/60"></span>
+                  <span class="block h-7 bg-stone-400/60"></span>
+                </span>
+                <span class="block h-5 bg-stone-400/75"></span>
+              </span>
+              <span class="text-[11px] leading-tight text-[var(--color-ink-muted)]">
+                Full-width landscapes &amp; 2-up pairs
+              </span>
             </button>
-            <button type="button" data-add-row="2-up" class="btn btn-secondary py-1.5 text-xs">
-              + 2-up Row
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-layout-preset="organized"
+              class="grid cursor-pointer gap-1.5 border border-[var(--color-line)] bg-white p-2 text-left transition hover:border-[var(--color-ink)]/60"
+            >
+              <span class="text-xs font-semibold">Organized</span>
+              <span class="grid gap-1 bg-[var(--color-paper)] p-1.5" aria-hidden="true">
+                <span class="block h-5 bg-stone-400/75"></span>
+                <span class="grid grid-cols-3 gap-1">
+                  <span class="block h-5 bg-stone-400/60"></span>
+                  <span class="block h-5 bg-stone-400/60"></span>
+                  <span class="block h-5 bg-stone-400/60"></span>
+                </span>
+                <span class="grid grid-cols-2 gap-1">
+                  <span class="block h-7 bg-stone-400/60"></span>
+                  <span class="block h-7 bg-stone-400/60"></span>
+                </span>
+              </span>
+              <span class="text-[11px] leading-tight text-[var(--color-ink-muted)]">
+                Uniform 2-up &amp; 3-up grids
+              </span>
             </button>
-            <button type="button" data-add-row="3-up" class="btn btn-secondary py-1.5 text-xs">
-              + 3-up Row
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-layout-preset="editorial"
+              class="grid cursor-pointer gap-1.5 border border-[var(--color-line)] bg-white p-2 text-left transition hover:border-[var(--color-ink)]/60"
+            >
+              <span class="text-xs font-semibold">Editorial</span>
+              <span class="grid gap-1 bg-[var(--color-paper)] p-1.5" aria-hidden="true">
+                <span class="block h-5 bg-stone-400/75"></span>
+                <span class="grid grid-cols-2 gap-1">
+                  <span class="block h-7 bg-stone-400/65"></span>
+                  <span class="grid grid-rows-2 gap-1">
+                    <span class="block bg-stone-400/55"></span>
+                    <span class="block bg-stone-400/55"></span>
+                  </span>
+                </span>
+                <span class="block h-5 bg-stone-400/75"></span>
+              </span>
+              <span class="text-[11px] leading-tight text-[var(--color-ink-muted)]">
+                Heroes, pairs &amp; collages
+              </span>
             </button>
-            <button type="button" data-add-row="1-left-2-right" class="btn btn-secondary py-1.5 text-xs">
-              + 1+2 Collage
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-layout-preset="full"
+              class="grid cursor-pointer gap-1.5 border border-[var(--color-line)] bg-white p-2 text-left transition hover:border-[var(--color-ink)]/60"
+            >
+              <span class="text-xs font-semibold">Full</span>
+              <span class="grid gap-1 bg-[var(--color-paper)] p-1.5" aria-hidden="true">
+                <span class="grid grid-cols-2 gap-1">
+                  <span class="block h-7 bg-stone-400/70"></span>
+                  <span class="grid grid-rows-2 gap-1">
+                    <span class="block bg-stone-400/55"></span>
+                    <span class="block bg-stone-400/55"></span>
+                  </span>
+                </span>
+                <span class="grid grid-cols-2 gap-1">
+                  <span class="block h-5 bg-stone-400/65"></span>
+                  <span class="block h-5 bg-stone-400/65"></span>
+                </span>
+                <span class="grid grid-cols-3 gap-1">
+                  <span class="block h-5 bg-stone-400/60"></span>
+                  <span class="block h-5 bg-stone-400/60"></span>
+                  <span class="block h-5 bg-stone-400/60"></span>
+                </span>
+              </span>
+              <span class="text-[11px] leading-tight text-[var(--color-ink-muted)]">
+                Dense edge-to-edge mosaic
+              </span>
             </button>
-            <button type="button" data-add-row="2-left-1-right" class="btn btn-secondary py-1.5 text-xs">
-              + 2+1 Collage
-            </button>
-            <button type="button" data-add-heading class="btn btn-secondary py-1.5 text-xs">
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 border-y border-[var(--color-line)] py-2.5">
+            <span class="mr-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+              Insert:
+            </span>
+            <button type="button" data-add-heading class="btn btn-secondary py-1 text-xs">
               + Heading
             </button>
-            <button type="button" data-add-text class="btn btn-secondary py-1.5 text-xs">
+            <button type="button" data-add-text class="btn btn-secondary py-1 text-xs">
               + Text
+            </button>
+            <span class="mx-1 h-4 w-px bg-[var(--color-line)]" aria-hidden="true"></span>
+            <button type="button" data-add-row="1-up" class="btn btn-secondary py-1 text-xs">
+              + 1-up
+            </button>
+            <button type="button" data-add-row="2-up" class="btn btn-secondary py-1 text-xs">
+              + 2-up
+            </button>
+            <button type="button" data-add-row="3-up" class="btn btn-secondary py-1 text-xs">
+              + 3-up
+            </button>
+            <button type="button" data-add-row="1-left-2-right" class="btn btn-secondary py-1 text-xs">
+              + 1+2
+            </button>
+            <button type="button" data-add-row="2-left-1-right" class="btn btn-secondary py-1 text-xs">
+              + 2+1
             </button>
           </div>
 
@@ -510,26 +635,32 @@ const builderState = {
             </select>
           </div>
 
-          <div class="grid grid-cols-2 gap-2">
-            <div class="field">
-              <label for="picker-quick-layout">Quick-add row</label>
-              <select id="picker-quick-layout" data-picker-quick-layout>
-                <option value="1-up">1-up</option>
-                <option value="2-up" selected>2-up</option>
-                <option value="3-up">3-up</option>
-                <option value="1-left-2-right">1+2 Collage</option>
-                <option value="2-left-1-right">2+1 Collage</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="picker-search">Filter filename</label>
-              <input
-                id="picker-search"
-                type="search"
-                data-picker-search
-                placeholder="Search…"
-              />
-            </div>
+          <div class="field">
+            <label for="picker-search">Filter filename</label>
+            <input
+              id="picker-search"
+              type="search"
+              data-picker-search
+              placeholder="Search photos…"
+            />
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-picker-add-all
+              class="btn btn-primary flex-1 py-1.5 text-xs"
+            >
+              Add all in view
+            </button>
+            <button
+              type="button"
+              data-picker-clear-rows
+              hidden
+              class="btn btn-secondary py-1.5 text-xs text-rose-700 hover:border-rose-300"
+            >
+              Clear photos
+            </button>
           </div>
         </div>
 
@@ -537,7 +668,7 @@ const builderState = {
 
         <div
           data-picker-grid
-          class="grid max-h-[34rem] grid-cols-2 gap-2 overflow-y-auto pr-1"
+          class="grid max-h-[34rem] grid-cols-2 gap-1.5 overflow-y-auto pr-1"
         ></div>
       </aside>
     </section>

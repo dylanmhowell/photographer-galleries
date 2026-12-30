@@ -639,7 +639,6 @@ async function main() {
           pId(weddingData, "CL_0108_Morning_Light_Cabin.jpg"),
           pId(weddingData, "CL_0124_Bridal_Bouquet_Details.jpg"),
         ].filter(Boolean),
-        caption: "Quiet morning preparations inside the timber cabin",
       },
       {
         id: "w-h2",
@@ -656,14 +655,12 @@ async function main() {
           pId(weddingData, "CL_0205_Pine_Grove_Vows.jpg"),
           pId(weddingData, "CL_0242_First_Kiss_Dock.jpg"),
         ].filter(Boolean),
-        caption: "From the pine grove ceremony straight to dusk along the water",
       },
       {
         id: "w-r3",
         type: "row",
         layout: "1-up",
         photoIds: [pId(weddingData, "CL_0356_Candlelit_Toasts.jpg")].filter(Boolean),
-        caption: "Candlelit toasts under the open-air pavilion",
       },
     ];
 
@@ -689,14 +686,12 @@ async function main() {
           pId(familyData, "CL_0429_Trail_Laughter.jpg"),
           pId(familyData, "CL_0415_Autumn_Grass_Portrait.jpg"),
         ].filter(Boolean),
-        caption: "Golden grasses and candid laughter along the ridge",
       },
       {
         id: "f-r2",
         type: "row",
         layout: "1-up",
         photoIds: [pId(familyData, "CL_0444_Last_Light_Embrace.jpg")].filter(Boolean),
-        caption: "Blue hour overlooking the Treasure Valley",
       },
     ];
 

@@ -24,24 +24,27 @@ export function isBlogExportImageMode(
 
 /**
  * Self-contained responsive CSS for `.pg-story-*` rows.
+ * Sharp edges (zero border-radius), uniform tight grid gaps vertically and
+ * horizontally, and zero-crop aspect-ratio-matched photo rows.
  * Safe to embed inline in a WordPress/Showit/Squarespace HTML block or drop
  * once into an Astro / WordPress / Squarespace global stylesheet.
  */
 export const BLOG_STORY_LAYOUT_CSS = `/* Photographer Galleries — Responsive Static Blog Row Layouts */
-.pg-story-row { margin: 1.5rem 0; }
+.pg-story-row { margin: var(--pg-story-gap, 0.625rem) 0; padding: 0; }
 .pg-story-grid, .pg-story-grid * { box-sizing: border-box; }
-.pg-story-grid { display: flex; gap: 0.5rem; align-items: stretch; }
-.pg-story-cell { flex: var(--pg-ar, 1.5) 1 0%; min-width: 0; overflow: hidden; }
-.pg-story-cell img { display: block; width: 100%; height: 100%; margin: 0; object-fit: cover; aspect-ratio: var(--pg-ar, 1.5); }
+.pg-story-grid { display: flex; gap: var(--pg-story-gap, 0.625rem); align-items: stretch; }
+.pg-story-cell { flex: var(--pg-ar, 1.5) 1 0%; min-width: 0; overflow: hidden; border-radius: 0; }
+.pg-story-cell img { display: block; width: 100%; height: 100%; margin: 0; border-radius: 0; object-fit: cover; aspect-ratio: var(--pg-ar, 1.5); }
 .pg-layout-1-up .pg-story-cell { flex: 1 1 100%; }
-.pg-story-collage-1-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 0.5rem; align-items: stretch; }
-.pg-story-collage-2-1 { display: grid; grid-template-columns: 1fr 1.35fr; gap: 0.5rem; align-items: stretch; }
-.pg-story-stack { display: grid; grid-template-rows: 1fr 1fr; gap: 0.5rem; min-width: 0; }
+.pg-story-collage-1-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--pg-story-gap, 0.625rem); align-items: stretch; }
+.pg-story-collage-2-1 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--pg-story-gap, 0.625rem); align-items: stretch; }
+.pg-story-stack { display: grid; grid-template-rows: 1fr 1fr; gap: var(--pg-story-gap, 0.625rem); min-width: 0; }
 .pg-story-primary { height: 100%; }
 .pg-story-primary img { aspect-ratio: auto; height: 100%; }
-.pg-story-stack .pg-story-cell img { aspect-ratio: 4 / 3; height: 100%; }
+.pg-story-stack .pg-story-cell img { aspect-ratio: 3 / 2; height: 100%; }
 .pg-story-caption { margin-top: 0.5rem; text-align: center; font-size: 0.875rem; opacity: 0.75; }
 @media (max-width: 639px) {
+  .pg-story-row { --pg-story-gap: 0.375rem; }
   .pg-layout-3-up .pg-story-grid,
   .pg-story-collage-1-2,
   .pg-story-collage-2-1 { display: grid; grid-template-columns: 1fr; }

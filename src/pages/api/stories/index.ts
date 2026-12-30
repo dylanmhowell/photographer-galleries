@@ -2,6 +2,10 @@ import type { APIRoute } from "astro";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { blogStories, galleries, photos } from "../../../db/schema";
+import {
+  DEFAULT_BLOG_LAYOUT_PRESET,
+  isBlogLayoutPreset,
+} from "../../../lib/blog-stories";
 import { generateUniqueStorySlug } from "../../../lib/blog-stories-db";
 import { isDemoUserEmail } from "../../../lib/env";
 import { createId } from "../../../lib/id";
@@ -12,6 +16,7 @@ const createStorySchema = z.object({
   slug: z.string().trim().max(100).optional().default(""),
   description: z.string().trim().max(500).optional().default(""),
   galleryId: z.string().trim().max(64).optional().default(""),
+  layoutPreset: z.string().trim().max(32).optional().default(""),
 });
 
 function wantsJson(request: Request): boolean {
@@ -81,6 +86,7 @@ export const POST: APIRoute = async (context) => {
       slug: String(form.get("slug") ?? ""),
       description: String(form.get("description") ?? ""),
       galleryId: String(form.get("galleryId") ?? ""),
+      layoutPreset: String(form.get("layoutPreset") ?? ""),
     };
   }
 
@@ -179,12 +185,18 @@ export const POST: APIRoute = async (context) => {
     })
     .returning();
 
+  const preset = isBlogLayoutPreset(data.layoutPreset)
+    ? data.layoutPreset
+    : DEFAULT_BLOG_LAYOUT_PRESET;
+
   if (jsonMode) {
-    return new Response(JSON.stringify({ ok: true, story: created }), {
+    return new Response(JSON.stringify({ ok: true, story: created, layoutPreset: preset }), {
       status: 201,
       headers: { "Content-Type": "application/json" },
     });
   }
 
-  return context.redirect(`/app/stories/${storyId}?notice=story_created`);
+  return context.redirect(
+    `/app/stories/${storyId}?notice=story_created&preset=${encodeURIComponent(preset)}`,
+  );
 };
