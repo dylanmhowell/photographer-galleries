@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { galleries, photos } from "../../../../db/schema";
+import { recordVisitorDownload } from "../../../../lib/gallery-download";
 import {
   canAccessGalleryMedia,
   gallerySessionCookieName,
@@ -123,12 +124,17 @@ export const GET: APIRoute = async (context) => {
   if (object.etag) {
     headers.set("ETag", object.etag);
   }
-  if (context.url.searchParams.get("download") === "1") {
+  const isDownload = context.url.searchParams.get("download") === "1";
+  if (isDownload) {
+    if (session?.vid) {
+      await recordVisitorDownload(db, gallery.id, session.vid);
+    }
     const safeFilename = photo.filename.replace(/["\\\r\n]/g, "_");
     headers.set(
       "Content-Disposition",
       `attachment; filename="${safeFilename}"`,
     );
+    headers.set("Cache-Control", "private, no-store");
   }
 
   return new Response(object.body, { status: 200, headers });

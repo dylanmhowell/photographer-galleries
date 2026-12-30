@@ -172,3 +172,231 @@ export async function verifyWorkerUploadToken(opts: {
   const expected = await signWorkerUploadToken(opts);
   return timingSafeEqual(opts.sig, expected);
 }
+
+export type DbStorageClass = "standard" | "infrequent_access";
+export type R2S3StorageClass = "STANDARD" | "STANDARD_IA";
+
+const EMPTY_PAYLOAD_SHA256 =
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+export function dbStorageClassToS3Header(
+  storageClass: DbStorageClass,
+): R2S3StorageClass {
+  return storageClass === "infrequent_access" ? "STANDARD_IA" : "STANDARD";
+}
+
+/**
+ * Pure Web Crypto AWS SigV4 S3 CopyObject request builder for transitioning
+ * an existing Cloudflare R2 object between STANDARD and STANDARD_IA in-place.
+ */
+export async function createR2CopyStorageClassRequest(opts: {
+  accountId: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucketName: string;
+  key: string;
+  storageClass: R2S3StorageClass;
+  now?: Date;
+}): Promise<{
+  url: string;
+  method: "PUT";
+  headers: Record<string, string>;
+}> {
+  const now = opts.now ?? new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const region = "auto";
+  const service = "s3";
+  const host = `${opts.accountId}.r2.cloudflarestorage.com`;
+  const canonicalUri = `/${encodeRfc3986(opts.bucketName)}/${encodeObjectPath(opts.key)}`;
+  const copySource = canonicalUri;
+  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+
+  const signedHeaderPairs: [string, string][] = [
+    ["host", host],
+    ["x-amz-content-sha256", EMPTY_PAYLOAD_SHA256],
+    ["x-amz-copy-source", copySource],
+    ["x-amz-date", amzDate],
+    ["x-amz-metadata-directive", "COPY"],
+    ["x-amz-storage-class", opts.storageClass],
+  ];
+  signedHeaderPairs.sort(([a], [b]) => a.localeCompare(b));
+
+  const canonicalHeaders = signedHeaderPairs
+    .map(([k, v]) => `${k}:${v}\n`)
+    .join("");
+  const signedHeaders = signedHeaderPairs.map(([k]) => k).join(";");
+
+  const canonicalRequest = [
+    "PUT",
+    canonicalUri,
+    "",
+    canonicalHeaders,
+    signedHeaders,
+    EMPTY_PAYLOAD_SHA256,
+  ].join("\n");
+
+  const canonicalRequestHash = await sha256Hex(canonicalRequest);
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    credentialScope,
+    canonicalRequestHash,
+  ].join("\n");
+
+  const kDate = await hmacSha256Raw(`AWS4${opts.secretAccessKey}`, dateStamp);
+  const kRegion = await hmacSha256Raw(kDate, region);
+  const kService = await hmacSha256Raw(kRegion, service);
+  const kSigning = await hmacSha256Raw(kService, "aws4_request");
+  const signature = toHex(await hmacSha256Raw(kSigning, stringToSign));
+
+  const authorization = `AWS4-HMAC-SHA256 Credential=${opts.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  return {
+    url: `https://${host}${canonicalUri}`,
+    method: "PUT",
+    headers: {
+      Authorization: authorization,
+      "x-amz-content-sha256": EMPTY_PAYLOAD_SHA256,
+      "x-amz-copy-source": copySource,
+      "x-amz-date": amzDate,
+      "x-amz-metadata-directive": "COPY",
+      "x-amz-storage-class": opts.storageClass,
+    },
+  };
+}
+
+export async function setR2ObjectStorageClass(opts: {
+  accountId: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucketName: string;
+  key: string;
+  storageClass: R2S3StorageClass;
+  fetchImpl?: typeof fetch;
+}): Promise<{ ok: boolean; status: number; error?: string }> {
+  const req = await createR2CopyStorageClassRequest(opts);
+  const fetchFn = opts.fetchImpl ?? fetch;
+
+  try {
+    const res = await fetchFn(req.url, {
+      method: req.method,
+      headers: req.headers,
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      return {
+        ok: false,
+        status: res.status,
+        error: body.slice(0, 200) || `HTTP ${res.status}`,
+      };
+    }
+    return { ok: true, status: res.status };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err instanceof Error ? err.message : "Network error",
+    };
+  }
+}
+
+export type R2StorageTransitionResult = {
+  configured: boolean;
+  targetClass: DbStorageClass;
+  attempted: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+};
+
+const ALL_VARIANTS: readonly PhotoVariant[] = ["thumb", "web", "full"];
+
+/**
+ * Transition all photo variants (`thumb`, `web`, `full`) for a gallery between
+ * R2 `STANDARD` and `STANDARD_IA` using bounded concurrency.
+ * Gracefully reports `configured: false` / `skipped` when S3 credentials are unset.
+ */
+export async function transitionGalleryR2StorageClass(opts: {
+  env: Pick<
+    AppEnv,
+    "R2_ACCOUNT_ID" | "R2_ACCESS_KEY_ID" | "R2_SECRET_ACCESS_KEY" | "R2_BUCKET_NAME"
+  >;
+  photoKeyPrefixes: readonly string[];
+  targetClass: DbStorageClass;
+  concurrency?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<R2StorageTransitionResult> {
+  const keys: string[] = [];
+  for (const prefix of opts.photoKeyPrefixes) {
+    for (const variant of ALL_VARIANTS) {
+      keys.push(photoObjectKey(prefix, variant));
+    }
+  }
+
+  if (!hasPresignedR2Config(opts.env)) {
+    return {
+      configured: false,
+      targetClass: opts.targetClass,
+      attempted: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: keys.length,
+    };
+  }
+
+  if (keys.length === 0) {
+    return {
+      configured: true,
+      targetClass: opts.targetClass,
+      attempted: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 0,
+    };
+  }
+
+  const s3StorageClass = dbStorageClassToS3Header(opts.targetClass);
+  const concurrency = Math.max(1, Math.min(16, opts.concurrency ?? 8));
+  let cursor = 0;
+  let succeeded = 0;
+  let failed = 0;
+
+  async function worker() {
+    while (cursor < keys.length) {
+      const key = keys[cursor++]!;
+      const result = await setR2ObjectStorageClass({
+        accountId: opts.env.R2_ACCOUNT_ID!.trim(),
+        accessKeyId: opts.env.R2_ACCESS_KEY_ID!.trim(),
+        secretAccessKey: opts.env.R2_SECRET_ACCESS_KEY!.trim(),
+        bucketName: opts.env.R2_BUCKET_NAME!.trim(),
+        key,
+        storageClass: s3StorageClass,
+        fetchImpl: opts.fetchImpl,
+      });
+      if (result.ok) {
+        succeeded += 1;
+      } else {
+        failed += 1;
+        console.error(
+          `R2 storage-class transition failed for ${key} -> ${s3StorageClass}:`,
+          result.status,
+          result.error,
+        );
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, keys.length) }, () => worker()),
+  );
+
+  return {
+    configured: true,
+    targetClass: opts.targetClass,
+    attempted: keys.length,
+    succeeded,
+    failed,
+    skipped: 0,
+  };
+}

@@ -16,6 +16,12 @@ type ClientFavoriteList = {
   photoIds: string[];
 };
 
+type ClientScene = {
+  id: string;
+  name: string;
+  count: number;
+};
+
 type ClientGalleryState = {
   galleryId: string;
   slug: string;
@@ -25,9 +31,46 @@ type ClientGalleryState = {
   allowFullResDownload: boolean;
   requiresDownloadPin: boolean;
   requiresEmailForFavorites: boolean;
+  scenes: ClientScene[];
   photos: ClientPhoto[];
   favoriteLists: ClientFavoriteList[];
 };
+
+type DownloadManifestPart = {
+  partNumber: number;
+  totalParts: number;
+  photoCount: number;
+  contentBytes: number;
+  zipBytes: number;
+  filename: string;
+  url: string;
+};
+
+type DownloadManifestResponse = {
+  ok: boolean;
+  size: "web" | "full";
+  scope: "gallery" | "scene" | "favorites";
+  scopeLabel: string;
+  requiresPin: boolean;
+  photoCount: number;
+  totalContentBytes: number;
+  totalZipBytes: number;
+  totalParts: number;
+  parts: DownloadManifestPart[];
+};
+
+function formatBytesClient(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let idx = 0;
+  let value = bytes;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx += 1;
+  }
+  const digits = idx >= 2 ? 1 : 0;
+  return `${value.toFixed(digits)} ${units[idx]}`;
+}
 
 const HEART_OUTLINE_PATH =
   '<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
@@ -75,7 +118,11 @@ function initClientGallery(): void {
   let lightboxPhotoId: string | null = null;
   let lastFocusedEl: HTMLElement | null = null;
   let pendingAfterEmailAction: (() => Promise<void>) | null = null;
-  let pendingFullResPhotoId: string | null = null;
+  let pendingPinAction: (() => void) | null = null;
+  let selectedDownloadSize: "web" | "full" = state.allowFullResDownload
+    ? "full"
+    : "web";
+  let manifestRequestSeq = 0;
 
   // DOM references
   const tabButtons = Array.from(
@@ -132,6 +179,18 @@ function initClientGallery(): void {
   const pinModal = root.querySelector<HTMLElement>("[data-modal-download-pin]");
   const pinForm = root.querySelector<HTMLFormElement>("[data-form-download-pin]");
   const pinError = root.querySelector<HTMLElement>("[data-download-pin-error]");
+
+  const downloadModal = root.querySelector<HTMLElement>("[data-modal-download]");
+  const dlScopeSelect = root.querySelector(
+    "[data-dl-scope]",
+  ) as HTMLSelectElement | null;
+  const dlSizeButtons = Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[data-dl-size]"),
+  );
+  const dlPinBadge = root.querySelector<HTMLElement>("[data-dl-pin-badge]");
+  const dlStatusEl = root.querySelector<HTMLElement>("[data-dl-status]");
+  const dlErrorEl = root.querySelector<HTMLElement>("[data-dl-error]");
+  const dlPartsEl = root.querySelector<HTMLElement>("[data-dl-parts]");
 
   const apiBase = `/api/g/${encodeURIComponent(state.slug)}`;
 
@@ -419,6 +478,210 @@ function initClientGallery(): void {
     if (newListModal) newListModal.hidden = true;
     if (guestEmailModal) guestEmailModal.hidden = true;
     if (pinModal) pinModal.hidden = true;
+    if (downloadModal) downloadModal.hidden = true;
+  }
+
+  function openPinModal(afterVerify: () => void): void {
+    pendingPinAction = afterVerify;
+    if (pinError) {
+      pinError.hidden = true;
+      pinError.textContent = "";
+    }
+    if (pinModal) {
+      pinModal.hidden = false;
+      pinModal.querySelector<HTMLInputElement>("input")?.focus();
+    }
+  }
+
+  function updateDownloadSizeButtons(): void {
+    dlSizeButtons.forEach((btn) => {
+      const isSelected = btn.dataset.dlSize === selectedDownloadSize;
+      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+      btn.className = isSelected
+        ? "flex flex-col items-start rounded-xl border-2 border-[var(--color-accent)] bg-[var(--color-paper)] px-3.5 py-2.5 text-left transition"
+        : "flex flex-col items-start rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)] px-3.5 py-2.5 text-left transition hover:border-[var(--color-ink-muted)]";
+    });
+    if (dlPinBadge) {
+      dlPinBadge.hidden = !state.requiresDownloadPin;
+    }
+  }
+
+  function populateDownloadScopeOptions(preferredValue: string): void {
+    if (!dlScopeSelect) return;
+    dlScopeSelect.innerHTML = "";
+
+    const allOpt = document.createElement("option");
+    allOpt.value = "gallery";
+    allOpt.textContent = "Full Gallery (all visible photos)";
+    dlScopeSelect.appendChild(allOpt);
+
+    for (const scene of state.scenes ?? []) {
+      const opt = document.createElement("option");
+      opt.value = `scene:${scene.id}`;
+      opt.textContent = `Scene: ${scene.name}`;
+      dlScopeSelect.appendChild(opt);
+    }
+
+    for (const list of state.favoriteLists) {
+      if (list.photoIds.length === 0) continue;
+      const opt = document.createElement("option");
+      opt.value = `favorites:${list.id}`;
+      opt.textContent = `Favorites: ${list.name} (${list.photoIds.length})`;
+      dlScopeSelect.appendChild(opt);
+    }
+
+    const exists = Array.from(dlScopeSelect.options).some(
+      (opt) => opt.value === preferredValue,
+    );
+    dlScopeSelect.value = exists ? preferredValue : "gallery";
+  }
+
+  async function refreshDownloadManifest(): Promise<void> {
+    if (!downloadModal || !dlScopeSelect || !dlStatusEl || !dlPartsEl) return;
+    const seq = ++manifestRequestSeq;
+    const scopeVal = dlScopeSelect.value || "gallery";
+
+    const params = new URLSearchParams();
+    params.set("size", selectedDownloadSize);
+    if (scopeVal.startsWith("scene:")) {
+      params.set("sceneId", scopeVal.slice("scene:".length));
+    } else if (scopeVal.startsWith("favorites:")) {
+      params.set("listId", scopeVal.slice("favorites:".length));
+    }
+
+    dlStatusEl.textContent = "Calculating archive size…";
+    if (dlErrorEl) {
+      dlErrorEl.hidden = true;
+      dlErrorEl.textContent = "";
+    }
+    dlPartsEl.innerHTML = "";
+
+    try {
+      const res = await fetch(`${apiBase}/download/manifest?${params.toString()}`, {
+        headers: { Accept: "application/json" },
+      });
+      if (seq !== manifestRequestSeq) return;
+
+      if (!res.ok) {
+        dlStatusEl.textContent = "";
+        if (dlErrorEl) {
+          dlErrorEl.hidden = false;
+          dlErrorEl.textContent =
+            res.status === 403
+              ? "This download option isn't enabled for your account."
+              : "Could not load download details. Please try again.";
+        }
+        return;
+      }
+
+      const data = (await res.json()) as DownloadManifestResponse;
+      if (seq !== manifestRequestSeq) return;
+
+      if (data.photoCount === 0 || data.parts.length === 0) {
+        dlStatusEl.textContent = "There are no downloadable photos in this selection yet.";
+        return;
+      }
+
+      const photoLabel = data.photoCount === 1 ? "photo" : "photos";
+      const sizeLabel = formatBytesClient(data.totalZipBytes);
+
+      if (data.totalParts === 1) {
+        const part = data.parts[0]!;
+        dlStatusEl.textContent = `${data.photoCount.toLocaleString()} ${photoLabel} · ${sizeLabel} ZIP`;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-primary w-full text-sm";
+        btn.textContent =
+          data.requiresPin && state.requiresDownloadPin
+            ? `Enter PIN & Download ZIP (${sizeLabel})`
+            : `Download ZIP (${sizeLabel})`;
+        btn.addEventListener("click", () => {
+          triggerZipPartDownload(part.url, data.size === "full", btn);
+        });
+        dlPartsEl.appendChild(btn);
+      } else {
+        dlStatusEl.textContent = `${data.photoCount.toLocaleString()} ${photoLabel} · ${sizeLabel} total — split into ${data.totalParts} parts for reliable downloading:`;
+        for (const part of data.parts) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className =
+            "flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-3.5 py-2.5 text-left text-sm font-semibold text-[var(--color-ink)] transition hover:border-[var(--color-accent)]";
+          const left = document.createElement("span");
+          left.textContent = `Part ${part.partNumber} of ${part.totalParts} (${part.photoCount} photos)`;
+          const right = document.createElement("span");
+          right.className = "text-xs font-semibold text-[var(--color-accent)]";
+          right.textContent = formatBytesClient(part.zipBytes);
+          btn.appendChild(left);
+          btn.appendChild(right);
+          btn.addEventListener("click", () => {
+            triggerZipPartDownload(part.url, data.size === "full", btn, right);
+          });
+          dlPartsEl.appendChild(btn);
+        }
+      }
+    } catch {
+      if (seq !== manifestRequestSeq) return;
+      dlStatusEl.textContent = "";
+      if (dlErrorEl) {
+        dlErrorEl.hidden = false;
+        dlErrorEl.textContent = "Network error while checking download size.";
+      }
+    }
+  }
+
+  function triggerZipPartDownload(
+    url: string,
+    isFullRes: boolean,
+    buttonEl: HTMLButtonElement,
+    statusBadgeEl?: HTMLElement,
+  ): void {
+    const run = () => {
+      triggerFileDownload(url);
+      if (statusBadgeEl) {
+        statusBadgeEl.textContent = "Downloading…";
+      } else {
+        buttonEl.textContent = "Download started";
+      }
+    };
+
+    if (isFullRes && state.requiresDownloadPin) {
+      openPinModal(() => {
+        updateDownloadSizeButtons();
+        run();
+        void refreshDownloadManifest();
+      });
+      return;
+    }
+
+    run();
+  }
+
+  function openDownloadModal(preset: string): void {
+    if (!downloadModal) return;
+    let preferredScope = "gallery";
+    if (preset === "favorites") {
+      const list = getActiveList();
+      if (list && list.photoIds.length > 0) {
+        preferredScope = `favorites:${list.id}`;
+      }
+    } else if (preset === "current") {
+      if (activeTab.startsWith("scene:")) {
+        preferredScope = activeTab;
+      } else if (activeTab === "favorites") {
+        const list = getActiveList();
+        if (list && list.photoIds.length > 0) {
+          preferredScope = `favorites:${list.id}`;
+        }
+      }
+    } else if (preset.startsWith("scene:") || preset.startsWith("favorites:")) {
+      preferredScope = preset;
+    }
+
+    populateDownloadScopeOptions(preferredScope);
+    updateDownloadSizeButtons();
+    downloadModal.hidden = false;
+    dlScopeSelect?.focus();
+    void refreshDownloadManifest();
   }
 
   function openGuestEmailModal(afterAction: () => Promise<void>): void {
@@ -453,15 +716,11 @@ function initClientGallery(): void {
   function startDownload(photoId: string, preferFullRes: boolean): void {
     if (preferFullRes && state.allowFullResDownload) {
       if (state.requiresDownloadPin) {
-        pendingFullResPhotoId = photoId;
-        if (pinError) {
-          pinError.hidden = true;
-          pinError.textContent = "";
-        }
-        if (pinModal) {
-          pinModal.hidden = false;
-          pinModal.querySelector<HTMLInputElement>("input")?.focus();
-        }
+        openPinModal(() => {
+          triggerFileDownload(
+            `/media/${state.galleryId}/${photoId}/full?download=1`,
+          );
+        });
         return;
       }
       triggerFileDownload(
@@ -587,13 +846,40 @@ function initClientGallery(): void {
     openNewListModal();
   });
 
+  dlScopeSelect?.addEventListener("change", () => {
+    void refreshDownloadManifest();
+  });
+
+  dlSizeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.dlSize;
+      if (next !== "web" && next !== "full") return;
+      selectedDownloadSize = next;
+      updateDownloadSizeButtons();
+      void refreshDownloadManifest();
+    });
+  });
+
   root.addEventListener("click", (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
 
+    const openDlModalBtn = target.closest<HTMLElement>(
+      "[data-open-download-modal]",
+    );
+    if (openDlModalBtn) {
+      openDownloadModal(openDlModalBtn.dataset.openDownloadModal || "gallery");
+      return;
+    }
+
     const closeModalBtn = target.closest<HTMLElement>("[data-close-modal]");
     if (closeModalBtn) {
-      closeAllModals();
+      const dialog = closeModalBtn.closest<HTMLElement>('[role="dialog"]');
+      if (dialog) {
+        dialog.hidden = true;
+      } else {
+        closeAllModals();
+      }
       return;
     }
 
@@ -683,7 +969,8 @@ function initClientGallery(): void {
       if (
         (newListModal && !newListModal.hidden) ||
         (guestEmailModal && !guestEmailModal.hidden) ||
-        (pinModal && !pinModal.hidden)
+        (pinModal && !pinModal.hidden) ||
+        (downloadModal && !downloadModal.hidden)
       ) {
         closeAllModals();
         return;
@@ -830,15 +1117,14 @@ function initClientGallery(): void {
     }
 
     state.requiresDownloadPin = false;
+    updateDownloadSizeButtons();
     pinForm.reset();
-    closeAllModals();
+    if (pinModal) pinModal.hidden = true;
 
-    const photoId = pendingFullResPhotoId;
-    pendingFullResPhotoId = null;
-    if (photoId) {
-      triggerFileDownload(
-        `/media/${state.galleryId}/${photoId}/full?download=1`,
-      );
+    const nextAction = pendingPinAction;
+    pendingPinAction = null;
+    if (nextAction) {
+      nextAction();
     }
   });
 

@@ -276,6 +276,7 @@ const canHidePhotos =
 const showHiddenTab = canHidePhotos || (viewer.effectiveRole === "client" && hiddenCount > 0);
 const allowWebDownload = viewer.isAdmin || gallery.allowWebDownload;
 const allowFullResDownload = viewer.isAdmin || gallery.allowFullResDownload;
+const canDownloadAny = allowWebDownload || allowFullResDownload;
 const requiresDownloadPin =
   !viewer.isAdmin &&
   viewer.session?.role !== "client" &&
@@ -299,6 +300,7 @@ const clientStateJson =
         allowFullResDownload,
         requiresDownloadPin,
         requiresEmailForFavorites: !hasVisitorEmailRecord,
+        scenes: galleryScenes,
         photos: clientPhotos,
         favoriteLists: favoriteListsData,
       })
@@ -812,6 +814,16 @@ const instagramUrl = studio.instagramHandle
                   View Gallery
                   <span class="text-white/75">({mainVisibleCount.toLocaleString()})</span>
                 </a>
+                {canDownloadAny && mainVisibleCount > 0 && (
+                  <button
+                    type="button"
+                    data-open-download-modal="gallery"
+                    class="inline-flex items-center gap-2 rounded-full bg-[var(--color-accent)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
+                  >
+                    <Icon name="download" class="size-4" />
+                    Download Gallery
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -928,7 +940,7 @@ const instagramUrl = studio.instagramHandle
             )}
           </div>
 
-          {/* Favorites List Switcher & Create Button */}
+          {/* Favorites List Switcher, Create Button & Bulk Download */}
           <div class="flex items-center gap-2 py-2">
             <label class="sr-only" for="favorites-list-select">
               Active favorites list
@@ -957,6 +969,17 @@ const instagramUrl = studio.instagramHandle
               <Icon name="plus" class="size-3.5" />
               <span class="hidden sm:inline">New list</span>
             </button>
+            {canDownloadAny && clientPhotos.length > 0 && (
+              <button
+                type="button"
+                data-open-download-modal="current"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+                title="Download photos as a ZIP archive"
+              >
+                <Icon name="download" class="size-3.5" />
+                <span>Download</span>
+              </button>
+            )}
           </div>
         </div>
       </nav>
@@ -990,6 +1013,16 @@ const instagramUrl = studio.instagramHandle
               Heart photos anywhere in the gallery to add them to this list, or create separate lists (e.g. Album Selects, Thank-You Card, Parents).
             </p>
           </div>
+          {canDownloadAny && (
+            <button
+              type="button"
+              data-open-download-modal="favorites"
+              class="btn btn-primary py-1.5 text-xs"
+            >
+              <Icon name="download" class="size-3.5" />
+              Download Favorites ZIP
+            </button>
+          )}
         </div>
 
         <div
@@ -1376,6 +1409,99 @@ const instagramUrl = studio.instagramHandle
           </div>
         </form>
       </div>
+
+      {/* MODAL: BULK ZIP DOWNLOAD */}
+      {canDownloadAny && (
+        <div
+          data-modal-download
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-label="Download photos as ZIP"
+          class="fixed inset-0 z-[58] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+        >
+          <div class="panel grid w-full max-w-md gap-4 bg-[var(--color-paper-elevated)] shadow-2xl">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <Icon name="download" class="size-5 text-[var(--color-accent)]" />
+                <h2 class="font-display text-lg font-semibold">Download photos</h2>
+              </div>
+              <button
+                type="button"
+                data-close-modal
+                aria-label="Close"
+                class="rounded-lg p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+              >
+                <Icon name="x" class="size-5" />
+              </button>
+            </div>
+
+            <div class="field">
+              <label for="dl-scope-select">What to download</label>
+              <select id="dl-scope-select" data-dl-scope></select>
+            </div>
+
+            <div class="grid gap-2">
+              <span class="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--color-ink-muted)]">
+                Photo size
+              </span>
+              <div class="grid gap-2 sm:grid-cols-2">
+                {allowFullResDownload && (
+                  <button
+                    type="button"
+                    data-dl-size="full"
+                    aria-pressed="true"
+                    class="flex flex-col items-start rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)] px-3.5 py-2.5 text-left transition"
+                  >
+                    <span class="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-ink)]">
+                      Full resolution
+                      <span
+                        data-dl-pin-badge
+                        hidden={!requiresDownloadPin}
+                        class="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                      >
+                        PIN
+                      </span>
+                    </span>
+                    <span class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+                      Original JPEGs for prints &amp; backup
+                    </span>
+                  </button>
+                )}
+                {allowWebDownload && (
+                  <button
+                    type="button"
+                    data-dl-size="web"
+                    aria-pressed={!allowFullResDownload ? "true" : "false"}
+                    class="flex flex-col items-start rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)] px-3.5 py-2.5 text-left transition"
+                  >
+                    <span class="text-sm font-semibold text-[var(--color-ink)]">
+                      Web size
+                    </span>
+                    <span class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+                      2048px — fast for phones &amp; sharing
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div class="rounded-xl border border-[var(--color-line)] bg-[var(--color-paper)] p-3.5">
+              <p data-dl-status class="text-sm text-[var(--color-ink-muted)]">
+                Calculating archive size…
+              </p>
+              <p data-dl-error hidden class="mt-1 text-xs text-rose-600"></p>
+              <div data-dl-parts class="mt-3 grid gap-2"></div>
+            </div>
+
+            <div class="flex justify-end">
+              <button type="button" data-close-modal class="btn btn-secondary text-sm">
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL: FULL-RES DOWNLOAD PIN */}
       <div
