@@ -92,3 +92,138 @@ export async function sendGalleryOtpEmail(
 
   return { delivered: true, mode: "resend" };
 }
+
+export type SendExpiryReminderEmailOptions = {
+  env: Pick<AppEnv, "RESEND_API_KEY" | "EMAIL_FROM" | "EMAIL_REPLY_TO">;
+  to: string;
+  recipientName?: string | null;
+  daysRemaining: 30 | 7;
+  galleryTitle: string;
+  galleryUrl: string;
+  expiresAt: Date;
+  studioName: string;
+  studioContactEmail?: string | null;
+  renewalPriceLabel?: string | null;
+  fetchImpl?: typeof fetch;
+};
+
+/**
+ * Send a 30-day or 7-day gallery expiration reminder email via Resend
+ * (with console logging fallback when `RESEND_API_KEY` is unset).
+ */
+export async function sendGalleryExpiryReminderEmail(
+  opts: SendExpiryReminderEmailOptions,
+): Promise<{ delivered: boolean; mode: "resend" | "console" }> {
+  const apiKey = opts.env.RESEND_API_KEY?.trim();
+  const formattedDate = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(opts.expiresAt);
+
+  if (!apiKey) {
+    console.info(
+      `[DEV EXPIRY REMINDER (${opts.daysRemaining}d)] Gallery "${opts.galleryTitle}" (expires ${formattedDate}) -> ${opts.to}${opts.renewalPriceLabel ? ` [Renewal: ${opts.renewalPriceLabel}]` : ""}`,
+    );
+    return { delivered: true, mode: "console" };
+  }
+
+  const from =
+    opts.env.EMAIL_FROM?.trim() || `${opts.studioName} <onboarding@resend.dev>`;
+  const replyTo =
+    opts.studioContactEmail?.trim() || opts.env.EMAIL_REPLY_TO?.trim();
+
+  const urgencyLabel =
+    opts.daysRemaining === 7 ? "7 days left" : "30 days left";
+  const subject = `${urgencyLabel}: Download "${opts.galleryTitle}" before it archives`;
+  const greeting = opts.recipientName?.trim()
+    ? `Hi ${opts.recipientName.trim()},`
+    : "Hello,";
+
+  const renewalTextLine = opts.renewalPriceLabel
+    ? `\nWant to keep your gallery online for another year? Annual archive renewal is available for ${opts.renewalPriceLabel} — just reply to this email${opts.studioContactEmail ? ` (${opts.studioContactEmail})` : ""}.`
+    : "";
+
+  const text = [
+    greeting,
+    "",
+    `Your online photo gallery "${opts.galleryTitle}" from ${opts.studioName} is scheduled to archive on ${formattedDate}.`,
+    "",
+    "Please visit the gallery and download your favorite photos or the full ZIP archive before then:",
+    opts.galleryUrl,
+    renewalTextLine,
+    "",
+    `Warmly,\n${opts.studioName}`,
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n");
+
+  const renewalHtmlBlock = opts.renewalPriceLabel
+    ? `<div style="margin:20px 0 0;padding:14px 16px;border-radius:10px;background:#f7f4ef;border:1px solid #e7e0d5;font-size:13px;line-height:1.5;color:#44403c;">
+        <strong>Keep your gallery online longer:</strong> Annual backup renewal is available for <strong>${escapeHtml(opts.renewalPriceLabel)}</strong>. Reply to this email${opts.studioContactEmail ? ` or write to ${escapeHtml(opts.studioContactEmail)}` : ""} to extend your gallery for another year.
+      </div>`
+    : "";
+
+  const html = `<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:32px 16px;background:#f7f4ef;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1c1917;">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e7e0d5;border-radius:14px;padding:32px;">
+      <p style="margin:0;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#57534e;font-weight:600;">
+        ${escapeHtml(opts.studioName)}
+      </p>
+      <h1 style="margin:10px 0 8px;font-size:22px;line-height:1.25;font-weight:600;">
+        ${escapeHtml(opts.galleryTitle)}
+      </h1>
+      <p style="margin:0 0 16px;font-size:15px;line-height:1.55;color:#44403c;">
+        ${escapeHtml(greeting)}
+      </p>
+      <p style="margin:0 0 22px;font-size:15px;line-height:1.55;color:#57534e;">
+        Your online gallery is scheduled to move into archival backup on <strong>${escapeHtml(formattedDate)}</strong> (${opts.daysRemaining === 7 ? "less than 7 days away" : "about 30 days away"}). Be sure to download your photos before it archives.
+      </p>
+      <div style="margin:0 0 16px;">
+        <a href="${escapeHtml(opts.galleryUrl)}" style="display:inline-block;padding:12px 22px;border-radius:8px;background:#1c1917;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">
+          Open Gallery &amp; Download
+        </a>
+      </div>
+      ${renewalHtmlBlock}
+      <p style="margin:24px 0 0;font-size:12px;line-height:1.5;color:#78716c;">
+        Sent by ${escapeHtml(opts.studioName)}
+      </p>
+    </div>
+  </body>
+</html>`;
+
+  const payload: Record<string, unknown> = {
+    from,
+    to: [opts.to],
+    subject,
+    text,
+    html,
+  };
+  if (replyTo) {
+    payload.reply_to = replyTo;
+  }
+
+  const fetchFn = opts.fetchImpl ?? fetch;
+  const response = await fetchFn("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    console.error(
+      "Resend expiry reminder failed",
+      response.status,
+      body.slice(0, 300),
+    );
+    return { delivered: false, mode: "resend" };
+  }
+
+  return { delivered: true, mode: "resend" };
+}

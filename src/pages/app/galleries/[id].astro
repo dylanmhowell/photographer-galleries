@@ -103,7 +103,28 @@ const favoriteListSummaries = rawFavoriteLists.map((list) => {
 });
 
 const totalVisitorViews = visitors.reduce((sum, v) => sum + v.viewCount, 0);
+const totalVisitorDownloads = visitors.reduce((sum, v) => sum + v.downloadCount, 0);
 const clientHiddenCount = galleryPhotos.filter((p) => p.hiddenByClient).length;
+
+const nowMs = Date.now();
+const daysUntilExpiry = gallery.expiresAt
+  ? Math.ceil((gallery.expiresAt.getTime() - nowMs) / (24 * 60 * 60 * 1000))
+  : null;
+const formattedExpiresAt = gallery.expiresAt
+  ? new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(gallery.expiresAt)
+  : null;
+const formattedArchivedAt = gallery.archivedAt
+  ? new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }).format(gallery.archivedAt)
+  : null;
 
 // Read and immediately consume the one-time private Client Link flash cookie if present.
 const flashCookieName = `pg_client_link_${gallery.id}`;
@@ -493,7 +514,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
       <div>
         <dt>Unique visitors</dt>
         <dd>{visitors.length.toLocaleString()}</dd>
-        <p>{totalVisitorViews.toLocaleString()} total visits</p>
+        <p>{totalVisitorViews.toLocaleString()} visits · {totalVisitorDownloads.toLocaleString()} downloads</p>
       </div>
       <div>
         <dt>Favorite lists</dt>
@@ -649,6 +670,9 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                   <div class="text-right text-xs text-[var(--color-ink-muted)]">
                     <p class="font-semibold text-[var(--color-ink)]">
                       {visitor.viewCount} {visitor.viewCount === 1 ? "visit" : "visits"}
+                      {visitor.downloadCount > 0
+                        ? ` · ${visitor.downloadCount} ${visitor.downloadCount === 1 ? "download" : "downloads"}`
+                        : ""}
                     </p>
                     <p>
                       {new Intl.DateTimeFormat("en-US", {
@@ -799,6 +823,90 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
     </form>
 
     <div class="grid gap-6">
+      <section class="panel grid gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="font-display text-lg font-semibold">Archival &amp; storage</h2>
+          <span
+            class:list={[
+              "status-pill text-[11px]",
+              gallery.storageClass === "infrequent_access"
+                ? "bg-amber-100 text-amber-900"
+                : "bg-teal-100 text-teal-900",
+            ]}
+          >
+            {gallery.storageClass === "infrequent_access"
+              ? "Infrequent Access"
+              : "Standard R2"}
+          </span>
+        </div>
+
+        <dl class="grid gap-1.5 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <dt class="text-[var(--color-ink-muted)]">Online expiry</dt>
+            <dd class="font-semibold text-[var(--color-ink)]">
+              {formattedExpiresAt ? (
+                <>
+                  {formattedExpiresAt}
+                  {daysUntilExpiry !== null && gallery.status === "active" && (
+                    <span class="ml-1 font-normal text-[var(--color-ink-muted)]">
+                      ({daysUntilExpiry <= 0 ? "due now" : `${daysUntilExpiry}d left`})
+                    </span>
+                  )}
+                </>
+              ) : (
+                "No expiry set"
+              )}
+            </dd>
+          </div>
+          {formattedArchivedAt && (
+            <div class="flex items-center justify-between gap-2">
+              <dt class="text-[var(--color-ink-muted)]">Archived on</dt>
+              <dd class="font-semibold text-[var(--color-ink)]">{formattedArchivedAt}</dd>
+            </div>
+          )}
+          <div class="flex items-center justify-between gap-2">
+            <dt class="text-[var(--color-ink-muted)]">Expiry reminders</dt>
+            <dd class="text-[var(--color-ink)]">
+              {gallery.expiryReminder7SentAt
+                ? "30d & 7d sent"
+                : gallery.expiryReminder30SentAt
+                  ? "30d sent"
+                  : "Not sent yet"}
+            </dd>
+          </div>
+        </dl>
+
+        <div class="mt-1 grid gap-2">
+          <form method="POST" action={`/api/galleries/${gallery.id}/lifecycle`}>
+            <input type="hidden" name="action" value="restore_extend" />
+            <button
+              type="submit"
+              class:list={[
+                "btn w-full text-sm",
+                gallery.status === "archived" ? "btn-primary" : "btn-secondary",
+              ]}
+              disabled={isDemo}
+            >
+              Restore &amp; extend 1 year
+            </button>
+          </form>
+
+          {gallery.status !== "archived" && (
+            <form method="POST" action={`/api/galleries/${gallery.id}/lifecycle`}>
+              <input type="hidden" name="action" value="archive_now" />
+              <button
+                type="submit"
+                class="btn btn-secondary w-full text-sm"
+                disabled={isDemo}
+              >
+                <Icon name="archive" class="size-4" />
+                Archive now
+              </button>
+            </form>
+          )}
+        </div>
+      </section>
+
       <section class="panel grid gap-3">
         <h2 class="font-display text-lg font-semibold">Deliver to photographer-crm</h2>
         <p class="text-xs text-[var(--color-ink-muted)]">

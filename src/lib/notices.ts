@@ -22,6 +22,7 @@ const ERRORS: Record<string, string> = {
   crm_missing_match:
     "Add a Client Email or CRM Job ID on this gallery so photographer-crm can match the job.",
   crm_delivery_failed: "Could not deliver gallery to photographer-crm.",
+  invalid_lifecycle_action: "Unknown archival action. Please try again.",
 };
 
 const NOTICES: Record<string, string> = {
@@ -30,6 +31,14 @@ const NOTICES: Record<string, string> = {
   gallery_created: "Gallery created. Drop your photos or folders below to upload.",
   gallery_saved: "Gallery settings updated.",
   gallery_deleted: "Gallery deleted.",
+  gallery_archived:
+    "Gallery archived and R2 photo objects transitioned to Infrequent Access.",
+  gallery_archived_r2_skipped:
+    "Gallery marked archived (R2 S3 credentials are not configured, so object storage-class copy was skipped).",
+  gallery_restored:
+    "Gallery restored to Active, extended by 1 year, and storage class restored to Standard.",
+  gallery_restored_r2_skipped:
+    "Gallery restored to Active and extended by 1 year (R2 S3 credentials are not configured, so object storage-class copy was skipped).",
   client_link_rotated:
     "New private Client Link generated — copy it now; the previous link no longer works.",
   crm_delivered: "Gallery delivered to photographer-crm client portal.",
