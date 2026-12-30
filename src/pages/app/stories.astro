@@ -1,24 +1,311 @@
 ---
+import { desc, eq, inArray } from "drizzle-orm";
+import Icon from "../../components/Icon.astro";
+import { blogStories, galleries, photos } from "../../db/schema";
 import AppLayout from "../../layouts/AppLayout.astro";
+import {
+  buildPublicStoryApiUrl,
+  normalizeBaseUrl,
+} from "../../lib/blog-export";
+import { extractStoryPhotoIds } from "../../lib/blog-stories";
+import { isDemoUserEmail } from "../../lib/env";
+import { resolveError, resolveNotice } from "../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 import { resolveStudioName } from "../../lib/studio";
 
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
-const studioName = resolveStudioName(auth.studio);
+const { db, studio, env, user } = auth;
+const studioName = resolveStudioName(studio);
+const isDemo = isDemoUserEmail(user.email, env);
+const error = resolveError(Astro.url.searchParams.get("error"));
+const notice = resolveNotice(Astro.url.searchParams.get("notice"));
+
+const [studioStories, studioGalleries] = await Promise.all([
+  db
+    .select()
+    .from(blogStories)
+    .where(eq(blogStories.studioId, studio.id))
+    .orderBy(desc(blogStories.updatedAt), desc(blogStories.createdAt)),
+  db
+    .select({
+      id: galleries.id,
+      title: galleries.title,
+      slug: galleries.slug,
+    })
+    .from(galleries)
+    .where(eq(galleries.studioId, studio.id))
+    .orderBy(desc(galleries.eventDate), desc(galleries.createdAt)),
+]);
+
+const galleryById = new Map(studioGalleries.map((g) => [g.id, g]));
+
+// Collect preview thumb photo IDs (cover photo or first row photo in each story).
+const previewPhotoIdByStory = new Map<string, string>();
+for (const story of studioStories) {
+  if (story.coverPhotoId) {
+    previewPhotoIdByStory.set(story.id, story.coverPhotoId);
+    continue;
+  }
+  for (const block of story.blocks) {
+    if (block.type === "row" && block.photoIds.length > 0) {
+      previewPhotoIdByStory.set(story.id, block.photoIds[0]!);
+      break;
+    }
+  }
+}
+
+const previewPhotoIds = [...new Set(previewPhotoIdByStory.values())];
+const previewPhotosById = new Map<string, { id: string; galleryId: string }>();
+if (previewPhotoIds.length > 0) {
+  const rows = await db
+    .select({
+      id: photos.id,
+      galleryId: photos.galleryId,
+      studioId: galleries.studioId,
+    })
+    .from(photos)
+    .innerJoin(galleries, eq(photos.galleryId, galleries.id))
+    .where(inArray(photos.id, previewPhotoIds));
+  for (const row of rows) {
+    if (row.studioId === studio.id) {
+      previewPhotosById.set(row.id, { id: row.id, galleryId: row.galleryId });
+    }
+  }
+}
+
+const publishedCount = studioStories.filter((s) => s.published).length;
+const draftCount = studioStories.length - publishedCount;
+const publicListUrl = `${normalizeBaseUrl(env.APP_URL)}/api/public/stories?studio=${encodeURIComponent(studio.slug)}`;
+
+function formatDate(value: Date | null) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(value);
+}
 ---
 
 <AppLayout title="Blog Stories" studioName={studioName}>
-  <h1 class="page-title">Blog Stories</h1>
-  <p class="page-lede">
-    Visual photo-layout composer for your Astro website — pick images from any gallery, arrange 1-up, 2-up, 3-up, or collage rows, and export static MDX or build-time JSON.
-  </p>
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="page-title">Blog Stories</h1>
+      <p class="page-lede">
+        Compose visual 1-up, 2-up, 3-up, and collage blog layouts from your galleries, then export static Astro MDX or pull build-time JSON with zero third-party JS embeds.
+      </p>
+    </div>
 
-  <div class="panel mt-6">
-    <p class="font-display text-lg font-semibold">Coming in PR 5</p>
-    <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
-      The <code>blog_stories</code> schema is already in place. Once galleries and R2 uploads are wired up in PR 2, you'll be able to build visual stories here and publish directly to your Astro blog with zero third-party JS embeds.
-    </p>
+    <button
+      type="button"
+      class="btn btn-secondary text-sm"
+      data-copy-text={publicListUrl}
+    >
+      <Icon name="copy" class="size-4" />
+      Copy Stories JSON Feed
+    </button>
   </div>
+
+  {
+    notice && (
+      <p class="mt-5 rounded-lg bg-teal-50 px-4 py-2.5 text-sm text-teal-900" role="status">
+        {notice}
+      </p>
+    )
+  }
+
+  {
+    error && (
+      <p class="mt-5 rounded-lg bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+        {error}
+      </p>
+    )
+  }
+
+  <dl class="stat-strip mt-6">
+    <div>
+      <dt>Total stories</dt>
+      <dd>{studioStories.length}</dd>
+      <p>Across your studio</p>
+    </div>
+    <div>
+      <dt>Published</dt>
+      <dd>{publishedCount}</dd>
+      <p>Edge-cached on /blog-media/</p>
+    </div>
+    <div>
+      <dt>Drafts</dt>
+      <dd>{draftCount}</dd>
+      <p>Private until published</p>
+    </div>
+    <div>
+      <dt>JSON feed</dt>
+      <dd class="truncate text-base font-mono">/api/public/stories</dd>
+      <p>Build-time Astro Content Layer</p>
+    </div>
+  </dl>
+
+  <!-- New Story Creation Form -->
+  <section class="panel mt-6">
+    <h2 class="font-display text-lg font-semibold">New blog story</h2>
+    <p class="mt-0.5 text-sm text-[var(--color-ink-muted)]">
+      Start blank or pre-link an existing gallery to populate the photo picker and cover image automatically.
+    </p>
+
+    <form
+      method="POST"
+      action="/api/stories"
+      class="mt-4 grid gap-4 sm:grid-cols-12 sm:items-end"
+    >
+      <div class="field sm:col-span-5">
+        <label for="new-story-title">Story title</label>
+        <input
+          id="new-story-title"
+          name="title"
+          type="text"
+          placeholder="e.g. Payette Lake Summer Wedding in McCall"
+          required
+          disabled={isDemo}
+        />
+      </div>
+
+      <div class="field sm:col-span-4">
+        <label for="new-story-gallery">Linked gallery (optional)</label>
+        <select id="new-story-gallery" name="galleryId" disabled={isDemo}>
+          <option value="">No linked gallery (browse all)</option>
+          {studioGalleries.map((g) => (
+            <option value={g.id}>{g.title}</option>
+          ))}
+        </select>
+      </div>
+
+      <div class="sm:col-span-3">
+        <button type="submit" class="btn btn-primary w-full" disabled={isDemo}>
+          <Icon name="plus" class="size-4" />
+          New Story
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Story List -->
+  <section class="mt-8">
+    <div class="flex items-center justify-between gap-3">
+      <h2 class="font-display text-xl font-semibold">All stories</h2>
+      <span class="text-xs font-medium text-[var(--color-ink-muted)]">
+        {studioStories.length} {studioStories.length === 1 ? "story" : "stories"}
+      </span>
+    </div>
+
+    {
+      studioStories.length === 0 ? (
+        <div class="panel mt-4 py-10 text-center">
+          <Icon name="layout" class="mx-auto size-8 text-[var(--color-ink-muted)]" />
+          <p class="mt-2 font-display text-lg font-semibold">No blog stories yet</p>
+          <p class="mx-auto mt-1 max-w-md text-sm text-[var(--color-ink-muted)]">
+            Create your first story above or open any gallery and click <strong>Create Blog Story</strong> to start arranging editorial photo rows.
+          </p>
+        </div>
+      ) : (
+        <div class="mt-4 grid gap-3">
+          {studioStories.map((story) => {
+            const linkedGallery = story.galleryId
+              ? galleryById.get(story.galleryId) ?? null
+              : null;
+            const previewId = previewPhotoIdByStory.get(story.id);
+            const previewPhoto = previewId
+              ? previewPhotosById.get(previewId) ?? null
+              : null;
+            const photoCount = extractStoryPhotoIds(story).size;
+            const publicJsonUrl = buildPublicStoryApiUrl(env.APP_URL, story.slug);
+
+            return (
+              <article class="panel flex flex-wrap items-center justify-between gap-4 transition hover:border-[var(--color-accent)]/50">
+                <a
+                  href={`/app/stories/${story.id}`}
+                  class="flex min-w-0 flex-1 items-center gap-4"
+                >
+                  <div class="grid h-16 w-24 shrink-0 place-items-center overflow-hidden rounded-lg border border-[var(--color-line)] bg-stone-100">
+                    {previewPhoto ? (
+                      <img
+                        src={`/media/${previewPhoto.galleryId}/${previewPhoto.id}/thumb`}
+                        alt=""
+                        class="h-full w-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <Icon name="layout" class="size-6 text-stone-400" />
+                    )}
+                  </div>
+
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <h3 class="truncate font-display text-lg font-semibold">
+                        {story.title}
+                      </h3>
+                      <span
+                        class:list={[
+                          "status-pill",
+                          story.published
+                            ? "bg-teal-100 text-teal-900"
+                            : "bg-amber-100 text-amber-900",
+                        ]}
+                      >
+                        {story.published ? "Published" : "Draft"}
+                      </span>
+                    </div>
+
+                    <p class="mt-1 truncate text-sm text-[var(--color-ink-muted)]">
+                      /{story.slug} · {photoCount} {photoCount === 1 ? "photo" : "photos"} ·{" "}
+                      {story.blocks.length} {story.blocks.length === 1 ? "block" : "blocks"}
+                      {linkedGallery ? ` · Gallery: ${linkedGallery.title}` : ""}
+                    </p>
+                    <p class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+                      Updated {formatDate(story.updatedAt)}
+                      {story.publishedAt ? ` · Published ${formatDate(story.publishedAt)}` : ""}
+                    </p>
+                  </div>
+                </a>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    class="btn btn-secondary py-1.5 text-xs"
+                    data-copy-text={publicJsonUrl}
+                    title={publicJsonUrl}
+                  >
+                    <Icon name="copy" class="size-3.5" />
+                    Copy JSON URL
+                  </button>
+                  {story.published && (
+                    <a
+                      href={`/api/public/stories/${encodeURIComponent(story.slug)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="btn btn-secondary py-1.5 text-xs"
+                    >
+                      <Icon name="external-link" class="size-3.5" />
+                      JSON
+                    </a>
+                  )}
+                  <a
+                    href={`/app/stories/${story.id}`}
+                    class="btn btn-primary py-1.5 text-xs"
+                  >
+                    Compose
+                  </a>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )
+    }
+  </section>
+
+  <script>
+    import "../../scripts/stories-index.ts";
+  </script>
 </AppLayout>

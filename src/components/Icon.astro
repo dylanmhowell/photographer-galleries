@@ -22,7 +22,12 @@ export type IconName =
   | "archive"
   | "copy"
   | "check"
-  | "external-link";
+  | "external-link"
+  | "chevron-up"
+  | "chevron-down"
+  | "trash"
+  | "code"
+  | "file-text";
 
 type Props = {
   name: IconName;
@@ -158,6 +163,29 @@ const { name, class: className = "size-5" } = Astro.props;
       <path d="M15 3h6v6" />
       <path d="M10 14 21 3" />
       <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    </>
+  )}
+  {name === "chevron-up" && <path d="m18 15-6-6-6 6" />}
+  {name === "chevron-down" && <path d="m6 9 6 6 6-6" />}
+  {name === "trash" && (
+    <>
+      <path d="M3 6h18" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    </>
+  )}
+  {name === "code" && (
+    <>
+      <polyline points="16 18 22 12 16 6" />
+      <polyline points="8 6 2 12 8 18" />
+    </>
+  )}
+  {name === "file-text" && (
+    <>
+      <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="8" y1="13" x2="16" y2="13" />
+      <line x1="8" y1="17" x2="14" y2="17" />
     </>
   )}
 </svg>
