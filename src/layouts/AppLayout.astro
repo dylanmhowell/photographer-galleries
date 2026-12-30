@@ -20,6 +20,9 @@ const path = Astro.url.pathname;
 const isDemoSession = Boolean(
   (Astro.locals as { isDemoSession?: boolean }).isDemoSession,
 );
+const isLocalDevBypass = Boolean(
+  (Astro.locals as { isLocalDevBypass?: boolean }).isLocalDevBypass,
+);
 
 type NavLink = { href: string; label: string; icon: IconName };
 
@@ -139,6 +142,16 @@ function isActive(href: string) {
             }
           </nav>
         </header>
+
+        {
+          isLocalDevBypass && (
+            <p class="mt-3 rounded-lg border border-teal-700/30 bg-teal-50/90 px-3 py-2 text-xs text-teal-950 lg:mt-7">
+              <strong class="font-semibold">Local dev auth bypass active.</strong>{" "}
+              Signed in automatically on localhost with full read/write access (
+              <code>LOCAL_DEV_BYPASS_AUTH</code> — never active in production builds).
+            </p>
+          )
+        }
 
         {
           isDemoSession && (
