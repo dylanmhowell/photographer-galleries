@@ -148,6 +148,33 @@ test("CRM delivery webhook builds photographer-crm compatible payload and authen
   assert.equal(payload.requireFullPayment, true);
   assert.equal(payload.notify, true);
   assert.equal(payload.markCompleted, true);
+  assert.equal(payload.clientUrl, undefined);
+
+  // Second payload with clientUrl (Client Link)
+  const payloadWithClientUrl = buildCrmWebhookPayload({
+    gallery: {
+      slug: "hannah-and-devon",
+      crmJobId: "job_99",
+      clientEmail: "hannah@example.com",
+      expiresAt: new Date("2027-10-14T23:59:59.000Z"),
+    },
+    appUrl: "https://galleries.dylanmhowell.com",
+    clientUrl: "https://galleries.dylanmhowell.com/g/hannah-and-devon/client/secret-token",
+    downloadPin: "4821",
+    message: "Your gallery is ready!",
+    requireFullPayment: true,
+    notify: true,
+    markCompleted: true,
+  });
+
+  assert.equal(
+    payloadWithClientUrl.galleryUrl,
+    "https://galleries.dylanmhowell.com/g/hannah-and-devon",
+  );
+  assert.equal(
+    payloadWithClientUrl.clientUrl,
+    "https://galleries.dylanmhowell.com/g/hannah-and-devon/client/secret-token",
+  );
 
   let capturedAuth = "";
   let capturedBody = "";

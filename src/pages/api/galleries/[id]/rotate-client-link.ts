@@ -2,9 +2,8 @@ import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { galleries } from "../../../../db/schema";
 import { isDemoUserEmail } from "../../../../lib/env";
-import { createSecretToken } from "../../../../lib/id";
+import { buildClientAccessUrl, mintClientAccessCredentials } from "../../../../lib/client-link";
 import { requirePhotographer } from "../../../../lib/request";
-import { sha256Hex } from "../../../../lib/security";
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
@@ -26,18 +25,14 @@ export const POST: APIRoute = async (context) => {
     return context.redirect("/app?error=gallery_not_found");
   }
 
-  const rawToken = createSecretToken();
-  const tokenHash = await sha256Hex(rawToken);
+  const { rawToken, tokenHash, tokenEnc } = await mintClientAccessCredentials(env.GALLERY_SESSION_SECRET);
 
   await db
     .update(galleries)
-    .set({ clientAccessTokenHash: tokenHash, updatedAt: new Date() })
+    .set({ clientAccessTokenHash: tokenHash, clientAccessTokenEnc: tokenEnc, updatedAt: new Date() })
     .where(eq(galleries.id, gallery.id));
 
-  const clientUrl = new URL(
-    `/g/${encodeURIComponent(gallery.slug)}/client/${encodeURIComponent(rawToken)}`,
-    env.APP_URL,
-  ).toString();
+  const clientUrl = buildClientAccessUrl({ appUrl: env.APP_URL, slug: gallery.slug, rawToken });
   context.cookies.set(`pg_client_link_${gallery.id}`, clientUrl, {
     path: `/app/galleries/${gallery.id}`,
     httpOnly: true,

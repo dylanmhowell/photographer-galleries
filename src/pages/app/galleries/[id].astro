@@ -23,6 +23,7 @@ import {
   isSyntheticVisitorEmail,
 } from "../../../lib/gallery-access";
 import { resolveError, resolveNotice } from "../../../lib/notices";
+import { recoverClientAccessUrl } from "../../../lib/client-link";
 import {
   countPhotosByOrientation,
   formatOrientationLabel,
@@ -222,6 +223,14 @@ const guestUrl = new URL(
   `/g/${encodeURIComponent(gallery.slug)}`,
   env.APP_URL,
 ).toString();
+
+const recoveredClientLink = await recoverClientAccessUrl({
+  slug: gallery.slug,
+  clientAccessTokenEnc: gallery.clientAccessTokenEnc,
+  appUrl: env.APP_URL,
+  masterSecret: env.GALLERY_SESSION_SECRET,
+});
+const clientLinkUrl = recoveredClientLink ?? freshClientLink;
 const studioName = resolveStudioName(studio);
 const sectionLabel = resolveGallerySectionLabel(studio);
 const isDemo = isDemoUserEmail(user.email, env);
@@ -287,9 +296,15 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
       >
         Copy Guest Link
       </button>
+      <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+        <input type="hidden" name="mode" value="guest" />
+        <button type="submit" class="btn btn-secondary text-sm">
+          Preview as guest
+        </button>
+      </form>
       <form method="POST" action={`/api/galleries/${gallery.id}/rotate-client-link`}>
         <button type="submit" class="btn btn-secondary text-sm" disabled={isDemo}>
-          Generate Client Link
+          Rotate Client Link
         </button>
       </form>
       <form method="POST" action="/api/stories">
@@ -319,28 +334,84 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
   }
 
   {
-    freshClientLink && (
+    clientLinkUrl ? (
       <div class="mt-5 rounded-xl border border-teal-700/25 bg-teal-50/80 p-4">
         <p class="text-sm font-semibold text-teal-950">
-          Private Client Link (shown once — copy now)
+          Private Client Link
         </p>
         <p class="mt-1 text-xs text-teal-900/80">
           Send this link only to the couple/client. It grants Client privileges (hiding photos &amp; full-res access) via an HttpOnly cookie, then redirects to the clean Guest URL so sharing their address bar stays safe.
         </p>
         <div class="mt-3 flex flex-wrap items-center gap-2">
           <code class="flex-1 truncate rounded-md border border-teal-700/20 bg-white px-3 py-2 text-xs text-stone-800">
-            {freshClientLink}
+            {clientLinkUrl}
           </code>
           <button
             type="button"
             class="btn btn-primary text-sm"
-            data-copy-text={freshClientLink}
+            data-copy-text={clientLinkUrl}
           >
             Copy Client Link
           </button>
         </div>
       </div>
+    ) : (
+      <p class="mt-5 rounded-lg bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+        {resolveError("client_link_unavailable")}
+      </p>
     )
+  }
+
+  {
+    gallery.coverPhotoId && (() => {
+      const coverPhoto = galleryPhotos.find((p) => p.id === gallery.coverPhotoId);
+      return coverPhoto ? (
+        <section class="panel mt-6" data-cover-focal data-gallery-id={gallery.id} data-photo-id={coverPhoto.id} data-is-demo={isDemo ? "1" : "0"} data-focal-x={String(gallery.coverFocalX ?? 50)} data-focal-y={String(gallery.coverFocalY ?? 50)}>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="font-display text-lg font-semibold">Cover photo focal point</h2>
+              <p class="text-sm text-[var(--color-ink-muted)]">
+                Click the cover to set the focal point used by the gallery hero.
+              </p>
+            </div>
+          </div>
+
+          <div class="mt-3 relative overflow-hidden rounded-xl" style="aspect-ratio: 16/9;">
+            <div
+              data-cover-focal-preview
+              class:list={["relative h-full w-full", !isDemo && "cursor-crosshair"]}
+            >
+              <img
+                src={`/media/${gallery.id}/${coverPhoto.id}/web`}
+                alt={coverPhoto.altText ?? coverPhoto.filename}
+                class="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                style={`object-position: ${gallery.coverFocalX ?? 50}% ${gallery.coverFocalY ?? 50}%;`}
+                loading="lazy"
+                draggable="false"
+              />
+            </div>
+            <div
+              data-cover-focal-marker
+              class="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[var(--color-accent)] shadow-lg"
+              style={`left: ${gallery.coverFocalX ?? 50}%; top: ${gallery.coverFocalY ?? 50}%;`}
+            />
+
+            <form data-cover-focal-form method="POST" action={`/api/galleries/${gallery.id}/photos/${coverPhoto.id}`}>
+              <input type="hidden" name="action" value="set_cover_focal" />
+              <input type="hidden" name="focalX" value={gallery.coverFocalX ?? 50} />
+              <input type="hidden" name="focalY" value={gallery.coverFocalY ?? 50} />
+              <input type="hidden" name="returnTo" value={currentPathWithQuery} />
+            </form>
+          </div>
+
+          <div class="mt-3">
+            <button type="button" data-cover-focal-reset class="btn btn-secondary text-sm" disabled={isDemo}>
+              Reset to center
+            </button>
+          </div>
+        </section>
+      ) : null;
+    })()
   }
 
   <!-- Browser Folder & File Uploader -->
@@ -1615,6 +1686,55 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
       </section>
 
       <section class="panel grid gap-3">
+        <h2 class="font-display text-lg font-semibold">Email client</h2>
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Sends the Guest Link and, when recoverable, the private Client Link to the client.
+        </p>
+
+        <form
+          method="POST"
+          action={`/api/galleries/${gallery.id}/deliver-email`}
+          class="grid gap-3"
+        >
+          <div class="field">
+            <label for="deliver-email-to">Recipient email</label>
+            <input
+              id="deliver-email-to"
+              name="to"
+              type="email"
+              value={gallery.clientEmail ?? ""}
+              placeholder={gallery.clientEmail ? undefined : "client@example.com"}
+            />
+          </div>
+
+          <div class="field">
+            <label for="deliver-email-message">Personal note (optional)</label>
+            <textarea
+              id="deliver-email-message"
+              name="message"
+              rows="2"
+              placeholder="Your full gallery is ready!"
+            />
+          </div>
+
+          <div class="grid gap-2 sm:grid-cols-2">
+            <div class="field">
+              <label for="deliver-email-password">Password (optional)</label>
+              <input id="deliver-email-password" name="password" type="text" placeholder="Optional" />
+            </div>
+            <div class="field">
+              <label for="deliver-email-pin">Download PIN (optional)</label>
+              <input id="deliver-email-pin" name="downloadPin" type="text" placeholder="Optional" />
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary text-sm" disabled={isDemo}>
+            Email gallery
+          </button>
+        </form>
+      </section>
+
+      <section class="panel grid gap-3">
         <h2 class="font-display text-lg font-semibold">Deliver to photographer-crm</h2>
         <p class="text-xs text-[var(--color-ink-muted)]">
           Pushes this gallery's URL, expiration date, and optional password/PIN to your CRM client portal via <code>POST /api/webhooks/gallery</code>.
@@ -1710,6 +1830,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
 
   <script>
     import "../../../scripts/gallery-bulk.ts";
+    import "../../../scripts/gallery-cover-focal.ts";
     import "../../../scripts/gallery-folders.ts";
     import "../../../scripts/gallery-uploader.ts";
   </script>

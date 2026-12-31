@@ -7,6 +7,7 @@ import {
   gallerySessionCookieName,
   verifyGallerySessionToken,
 } from "../../../../lib/gallery-session";
+import { previewGuestCookieName } from "../../../../lib/gallery-access";
 import {
   photoObjectKey,
   photoVariantContentType,
@@ -46,6 +47,7 @@ export const GET: APIRoute = async (context) => {
   // Skip Neon Auth when the request has no studio session cookie, except in
   // local `astro dev` where LOCAL_DEV_BYPASS_AUTH can authenticate without one.
   let isAdmin = false;
+  let isStudioOwner = false;
   const maybeAdminRequest =
     Boolean(import.meta.env.DEV) ||
     hasAuthSessionCookie(context.request.headers.get("cookie"));
@@ -53,12 +55,19 @@ export const GET: APIRoute = async (context) => {
     try {
       const auth = await requirePhotographer(context);
       if (auth.studio && auth.studio.id === gallery.studioId) {
+        isStudioOwner = true;
         isAdmin = true;
       }
     } catch {
-      isAdmin = false;
+      isStudioOwner = false;
     }
   }
+
+  // During guest preview, the owning photographer is treated as a guest.
+  const previewAsGuest =
+    isStudioOwner &&
+    context.cookies.get(previewGuestCookieName(gallery.id))?.value === "1";
+  isAdmin = isStudioOwner && !previewAsGuest;
 
   const cookieToken = context.cookies.get(gallerySessionCookieName(gallery.id))?.value;
   const session = await verifyGallerySessionToken(

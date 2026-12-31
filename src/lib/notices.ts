@@ -23,12 +23,18 @@ const ERRORS: Record<string, string> = {
   invalid_gallery: "Please check the gallery fields and try again.",
   gallery_not_found: "Gallery not found.",
   demo_readonly:
-    "Demo mode is read-only for studio edits, uploads, deletions, photo hiding, and external CRM webhooks.",
+    "Demo mode is read-only for studio edits, uploads, deletions, photo hiding, delivery emails, and external CRM webhooks.",
   crm_not_configured:
     "Configure your photographer-crm webhook URL and secret in Studio & Branding first.",
   crm_missing_match:
     "Add a Client Email or CRM Job ID on this gallery so photographer-crm can match the job.",
   crm_delivery_failed: "Could not deliver gallery to photographer-crm.",
+  email_missing_recipient:
+    "Add a valid client email, or enter a recipient address, before sending the gallery.",
+  email_delivery_failed:
+    "Could not send the gallery delivery email. Check email settings and try again.",
+  client_link_unavailable:
+    "This gallery still has an older Client Link that cannot be shown. Rotate the Client Link once to recover it.",
   invalid_lifecycle_action: "Unknown archival action. Please try again.",
   invalid_story: "Please check your blog story details and try again.",
   story_not_found: "Blog story not found.",
@@ -49,8 +55,10 @@ const NOTICES: Record<string, string> = {
   gallery_restored_r2_skipped:
     "Gallery restored to Active and extended by 1 year (R2 S3 credentials are not configured, so object storage-class copy was skipped).",
   client_link_rotated:
-    "New private Client Link generated — copy it now; the previous link no longer works.",
+    "New private Client Link generated. The previous link no longer works.",
   crm_delivered: "Gallery delivered to photographer-crm client portal.",
+  gallery_emailed: "Gallery delivery email sent to the client.",
+  cover_focal_saved: "Cover focal point saved.",
   scene_added: "Folder added.",
   scene_updated: "Folder updated.",
   scene_deleted: "Folder deleted.",

@@ -43,7 +43,7 @@ import {
 } from "../src/lib/demo.ts";
 import { generateDemoPhotoVariants } from "../src/lib/demo-images.ts";
 import { isDemoLoginEnabled } from "../src/lib/env.ts";
-import { createId, createSecretToken } from "../src/lib/id.ts";
+import { createId } from "../src/lib/id.ts";
 import {
   buildPhotoKeyPrefix,
   createR2PresignedPutUrl,
@@ -51,7 +51,8 @@ import {
   photoObjectKey,
   photoVariantContentType,
 } from "../src/lib/r2.ts";
-import { hashSecret, sha256Hex } from "../src/lib/security.ts";
+import { hashSecret } from "../src/lib/security.ts";
+import { mintClientAccessCredentials } from "../src/lib/client-link.ts";
 
 const PROTECTED_BRANCH_NAMES = new Set(["production", "prod", "main", "master"]);
 
@@ -298,6 +299,13 @@ async function main() {
     : null;
 
   const cfg = validateDemoSeedConfig({ args, demoVars, prodVars });
+  const masterSecret =
+    demoVars.GALLERY_SESSION_SECRET?.trim() || demoVars.NEON_AUTH_COOKIE_SECRET?.trim();
+  if (!masterSecret) {
+    throw new Error(
+      "GALLERY_SESSION_SECRET or NEON_AUTH_COOKIE_SECRET must be set in .env.demo to mint Client Link credentials.",
+    );
+  }
   const db = createDb(cfg.databaseUrl);
   const now = new Date();
 
@@ -334,32 +342,38 @@ async function main() {
             `Gallery slug "${spec.slug}" belongs to a different studio (${gallery.studioId}).`,
           );
         }
+        const updateSet = {
+          title: spec.title,
+          subtitle: spec.subtitle,
+          location: spec.location,
+          eventDate,
+          status: spec.status,
+          storageClass: "standard",
+          privacyMode: spec.privacyMode,
+          theme: spec.theme,
+          requireGuestEmail: spec.requireGuestEmail,
+          galleryPasswordHash: passwordHash,
+          downloadPinHash: pinHash,
+          clientName: spec.clientName,
+          clientEmail: spec.clientEmail,
+          deliveredAt,
+          expiresAt,
+          archivedAt: null,
+          updatedAt: now,
+        };
+        if (!gallery.clientAccessTokenEnc) {
+          const creds = await mintClientAccessCredentials(masterSecret);
+          updateSet.clientAccessTokenHash = creds.tokenHash;
+          updateSet.clientAccessTokenEnc = creds.tokenEnc;
+        }
         const [updated] = await db
           .update(galleries)
-          .set({
-            title: spec.title,
-            subtitle: spec.subtitle,
-            location: spec.location,
-            eventDate,
-            status: spec.status,
-            storageClass: "standard",
-            privacyMode: spec.privacyMode,
-            theme: spec.theme,
-            requireGuestEmail: spec.requireGuestEmail,
-            galleryPasswordHash: passwordHash,
-            downloadPinHash: pinHash,
-            clientName: spec.clientName,
-            clientEmail: spec.clientEmail,
-            deliveredAt,
-            expiresAt,
-            archivedAt: null,
-            updatedAt: now,
-          })
+          .set(updateSet)
           .where(eq(galleries.id, gallery.id))
           .returning();
         gallery = updated ?? gallery;
       } else {
-        const tokenHash = await sha256Hex(createSecretToken());
+        const creds = await mintClientAccessCredentials(masterSecret);
         const [created] = await db
           .insert(galleries)
           .values({
@@ -379,7 +393,8 @@ async function main() {
             downloadPinHash: pinHash,
             clientName: spec.clientName,
             clientEmail: spec.clientEmail,
-            clientAccessTokenHash: tokenHash,
+            clientAccessTokenHash: creds.tokenHash,
+            clientAccessTokenEnc: creds.tokenEnc,
             deliveredAt,
             expiresAt,
           })

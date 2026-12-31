@@ -43,7 +43,30 @@ export const POST: APIRoute = async (context) => {
   if (action === "set_cover") {
     await db
       .update(galleries)
-      .set({ coverPhotoId: photo.id, updatedAt: new Date() })
+      .set({ coverPhotoId: photo.id, coverFocalX: 50, coverFocalY: 50, updatedAt: new Date() })
+      .where(eq(galleries.id, gallery.id));
+    return context.redirect(redirectTarget);
+  }
+
+  if (action === "set_cover_focal") {
+    const rawX = String(form.get("focalX") ?? "").trim();
+    const rawY = String(form.get("focalY") ?? "").trim();
+    const focalX = Number(rawX);
+    const focalY = Number(rawY);
+    if (
+      !rawX ||
+      !rawY ||
+      !Number.isFinite(focalX) ||
+      !Number.isFinite(focalY) ||
+      photo.id !== gallery.coverPhotoId
+    ) {
+      return context.redirect(redirectTarget);
+    }
+    const clampedX = Math.min(100, Math.max(0, Math.round(focalX)));
+    const clampedY = Math.min(100, Math.max(0, Math.round(focalY)));
+    await db
+      .update(galleries)
+      .set({ coverFocalX: clampedX, coverFocalY: clampedY, updatedAt: new Date() })
       .where(eq(galleries.id, gallery.id));
     return context.redirect(redirectTarget);
   }

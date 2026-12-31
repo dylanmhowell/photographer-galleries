@@ -51,8 +51,8 @@ const viewer = await resolveGalleryViewer(
   env.GALLERY_SESSION_SECRET,
 );
 
-// Draft galleries return 404 for everyone except the owning studio admin.
-if (gallery.status === "draft" && !viewer.isAdmin) {
+// Draft galleries return 404 for everyone except the owning studio owner.
+if (gallery.status === "draft" && !viewer.isStudioOwner) {
   return new Response("Not found", { status: 404 });
 }
 
@@ -356,6 +356,39 @@ const instagramUrl = studio.instagramHandle
   {/* 1. ARCHIVED GALLERY VIEW */}
   {isArchivedForVisitor ? (
     <main class="flex min-h-screen flex-col items-center justify-center px-5 py-16">
+      {viewer.previewAsGuest && (
+        <div class="mb-6 w-full max-w-lg">
+          <div class="border-b border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-2.5 text-xs">
+            <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="rounded-full bg-[var(--color-accent)] px-2.5 py-0.5 font-semibold text-white">
+                  Guest preview
+                </span>
+                <span class="text-[var(--color-ink-muted)]">
+                  You are seeing this gallery the way a guest would.
+                </span>
+              </div>
+              <div class="flex items-center gap-3">
+                <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+                  <input type="hidden" name="mode" value="admin" />
+                  <button
+                    type="submit"
+                    class="font-semibold text-[var(--color-accent)] hover:underline"
+                  >
+                    Exit guest preview
+                  </button>
+                </form>
+                <a
+                  href={`/app/galleries/${gallery.id}`}
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  ← Back to gallery admin
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <div class="w-full max-w-lg text-center">
         <div class="mb-8 flex flex-col items-center gap-3">
           {brand.logoUrl ? (
@@ -428,6 +461,39 @@ const instagramUrl = studio.instagramHandle
   ) : showGate ? (
     /* 2. 3-TIER ACCESS GATES (Standard Email / Password / Private Client-Only) */
     <main class="flex min-h-screen flex-col items-center justify-center px-5 py-16">
+      {viewer.previewAsGuest && (
+        <div class="mb-6 w-full max-w-md">
+          <div class="border-b border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-2.5 text-xs">
+            <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="rounded-full bg-[var(--color-accent)] px-2.5 py-0.5 font-semibold text-white">
+                  Guest preview
+                </span>
+                <span class="text-[var(--color-ink-muted)]">
+                  You are seeing this gallery the way a guest would.
+                </span>
+              </div>
+              <div class="flex items-center gap-3">
+                <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+                  <input type="hidden" name="mode" value="admin" />
+                  <button
+                    type="submit"
+                    class="font-semibold text-[var(--color-accent)] hover:underline"
+                  >
+                    Exit guest preview
+                  </button>
+                </form>
+                <a
+                  href={`/app/galleries/${gallery.id}`}
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  ← Back to gallery admin
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <div class="w-full max-w-md">
         <div class="mb-8 flex flex-col items-center text-center">
           {brand.logoUrl ? (
@@ -763,12 +829,56 @@ const instagramUrl = studio.instagramHandle
                     : "Viewing with studio admin privileges."}
               </span>
             </div>
-            <a
-              href={`/app/galleries/${gallery.id}`}
-              class="font-semibold text-[var(--color-accent)] hover:underline"
-            >
-              ← Back to gallery admin
-            </a>
+            <div class="flex items-center gap-3">
+              <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+                <input type="hidden" name="mode" value="guest" />
+                <button
+                  type="submit"
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  Preview as guest
+                </button>
+              </form>
+              <a
+                href={`/app/galleries/${gallery.id}`}
+                class="font-semibold text-[var(--color-accent)] hover:underline"
+              >
+                ← Back to gallery admin
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Guest Preview Banner */}
+      {viewer.previewAsGuest && (
+        <div class="border-b border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-2.5 text-xs">
+          <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="rounded-full bg-[var(--color-accent)] px-2.5 py-0.5 font-semibold text-white">
+                Guest preview
+              </span>
+              <span class="text-[var(--color-ink-muted)]">
+                You are seeing this gallery the way a guest would.
+              </span>
+            </div>
+            <div class="flex items-center gap-3">
+              <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+                <input type="hidden" name="mode" value="admin" />
+                <button
+                  type="submit"
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  Exit guest preview
+                </button>
+              </form>
+              <a
+                href={`/app/galleries/${gallery.id}`}
+                class="font-semibold text-[var(--color-accent)] hover:underline"
+              >
+                ← Back to gallery admin
+              </a>
+            </div>
           </div>
         </div>
       )}

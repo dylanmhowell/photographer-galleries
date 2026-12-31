@@ -6,6 +6,7 @@ export type CrmGalleryWebhookPayload = {
   jobId?: string;
   clientEmail?: string;
   galleryUrl: string;
+  clientUrl?: string;
   provider: string;
   password?: string;
   downloadPin?: string;
@@ -52,6 +53,7 @@ export function buildCrmWebhookPayload(opts: {
     "slug" | "crmJobId" | "clientEmail" | "expiresAt"
   >;
   appUrl: string;
+  clientUrl?: string;
   password?: string;
   downloadPin?: string;
   message?: string;
@@ -89,6 +91,9 @@ export function buildCrmWebhookPayload(opts: {
   }
   if (opts.message?.trim()) {
     payload.message = opts.message.trim();
+  }
+  if (opts.clientUrl?.trim()) {
+    payload.clientUrl = opts.clientUrl.trim();
   }
   if (opts.requireFullPayment !== undefined) {
     payload.requireFullPayment = opts.requireFullPayment;

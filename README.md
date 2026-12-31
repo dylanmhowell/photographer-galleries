@@ -10,8 +10,8 @@ Designed to run standalone or pair seamlessly with [photographer-crm](https://gi
 
 ### 1. Three-Tier Access Model (Zero Guest Friction)
 
-- **Admin (Photographer):** Full Neon Auth login (`ALLOW_SIGNUP=false` single-owner mode by default). Manages galleries, folders (customizable grouping label in Settings), uploads, studio branding, visitors, Favorites, archival lifecycle, blog stories, and CRM delivery.
-- **Client (Couple / Primary Subject):** Receives a private **Client Link** (`/g/<slug>/client/<token>`), which sets an `HttpOnly`, HMAC-signed session cookie and immediately redirects to the clean `/g/<slug>` URL so sharing their browser address bar never leaks Client privileges. Clients can hide/unhide individual photos from guests, download full-resolution files without a guest PIN, and curate named Favorites lists.
+- **Admin (Photographer):** Full Neon Auth login (`ALLOW_SIGNUP=false` single-owner mode by default). Manages galleries, folders (customizable grouping label in Settings), uploads, studio branding, visitors, Favorites, archival lifecycle, blog stories, CRM delivery, standalone gallery delivery emails, guest preview, and cover photo focal point.
+- **Client (Couple / Primary Subject):** Receives a private **Client Link** (`/g/<slug>/client/<token>`), which sets an `HttpOnly`, HMAC-signed session cookie and immediately redirects to the clean `/g/<slug>` URL so sharing their browser address bar never leaks Client privileges. The studio gallery page can show and copy the current Client Link at any time; older galleries created before encrypted token storage need one **Rotate Client Link** before the URL can be shown again. Clients can hide/unhide individual photos from guests, download full-resolution files without a guest PIN, and curate named Favorites lists.
 - **Guests (Friends, Family, Vendors):** Never forced to create accounts or remember passwords. Depending on the gallery's privacy level, guests enter their email (and optional shared password) to browse, heart Favorites, and download permitted sizes.
 
 ### 2. Three Per-Gallery Privacy Modes
@@ -55,7 +55,7 @@ All client photos live in a **private Cloudflare R2 bucket** (no public bucket U
 - **Framework:** Astro 7 (SSR on Cloudflare Workers via `@astrojs/cloudflare` v15) + Tailwind CSS v4
 - **Storage & Edge:** Cloudflare Workers, Cloudflare R2 (private bucket), Cloudflare KV (sessions & edge rate limiting)
 - **Database & Auth:** Neon Postgres (Drizzle ORM) + Neon Auth
-- **Email (optional):** Resend (6-digit Private gallery OTPs + 30d/7d expiration reminders)
+- **Email (optional):** Resend (6-digit Private gallery OTPs, standalone gallery delivery emails, and 30d/7d expiration reminders)
 
 ---
 
@@ -66,7 +66,7 @@ All client photos live in a **private Cloudflare R2 bucket** (no public bucket U
 - Node.js `>= 22.23.4`
 - A [Cloudflare](https://dash.cloudflare.com/) account with Workers & R2 enabled (`npx cf login`)
 - A [Neon](https://neon.tech/) account (`npx neon auth`)
-- *(Optional)* A [Resend](https://resend.com/) account with a verified sending domain for OTP and expiry reminder emails
+- *(Optional)* A [Resend](https://resend.com/) account with a verified sending domain for OTP, delivery, and expiry reminder emails
 
 ### 1. Clone & install
 
@@ -129,12 +129,12 @@ openssl rand -base64 32
 Key variables in `.env.local`:
 
 - `NEON_AUTH_COOKIE_SECRET` — 32+ char secret for Neon Auth session cookies
-- `GALLERY_SESSION_SECRET` — 32+ char secret for signing Client/Guest cookies and AES-256-GCM encryption of stored CRM secrets
+- `GALLERY_SESSION_SECRET` — 32+ char secret for signing Client/Guest cookies, AES-256-GCM encryption of stored CRM secrets, and encryption of stored Client Link tokens
 - `APP_URL` & `PUBLIC_APP_URL` — your deployed origin (e.g. `https://galleries.yourdomain.com`)
 - `ALLOW_SIGNUP=false` — locks sign-up automatically after your studio owner account is created
 - `CRON_SECRET` & `RENEWAL_WEBHOOK_SECRET` — Bearer secrets protecting `/api/cron/daily` and `/api/webhooks/renewal`
 - `CF_WORKER_NAME`, `CF_R2_BUCKET`, optional `CF_DOMAIN`, optional `CF_SESSION_KV_ID`, optional `CF_CRON_SCHEDULE`
-- *(Optional)* `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` — without `RESEND_API_KEY`, OTP codes and expiry reminders log to the server console for local development
+- *(Optional)* `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` — without `RESEND_API_KEY`, OTP codes, delivery emails, and expiry reminders log to the server console for local development
 - *(Optional)* `APP_NAME`, `APP_LOGO_URL`, `APP_FAVICON_URL`, `APP_FAVICON_ICO_URL`, `APP_APPLE_TOUCH_ICON_URL` — customize deployment-level chrome branding
 
 ### 5. Push database schema, deploy Worker, upload secrets & trust domain
@@ -153,6 +153,8 @@ npm run secrets:push
 # 4. Trust your deployed origin in Neon Auth
 neon neon-auth domain add https://galleries.yourdomain.com
 ```
+
+The `galleries` table now includes `client_access_token_enc` for encrypted Client Link storage. Existing deployments must run `npm run db:push` before recoverable Client Links work.
 
 ### 6. Create your studio owner account
 
@@ -261,7 +263,10 @@ jobs:
 
 1. In **Studio & Branding** (`/app/settings`), enter your CRM webhook URL (`https://crm.yourdomain.com/api/webhooks/gallery`) and Bearer secret (or set `CRM_WEBHOOK_URL` / `CRM_WEBHOOK_SECRET` in `.env.local`).
 2. On any gallery page (`/app/galleries/<id>`), add the client's email (or `CRM Job ID`) and click **Publish & Deliver to CRM**.
-3. `photographer-galleries` sends `galleryUrl`, `expiresAt`, optional `password` / `downloadPin`, `message`, `requireFullPayment`, `notify`, and `markCompleted` directly to your CRM client portal.
+3. `photographer-galleries` sends `galleryUrl`, `expiresAt`, optional `password` / `downloadPin`, `message`, `requireFullPayment`, `notify`, and `markCompleted` directly to your CRM client portal. The payload still sends `galleryUrl` as the guest URL (`/g/<slug>`) and includes an optional `clientUrl` when the Client Link can be recovered from encrypted storage.
+4. Photographers can also use the **Email client** on the gallery page to send the Guest Link and recoverable Client Link directly to the client, without involving CRM.
+5. Use **Preview as guest** to see password/email gates exactly the way a visitor would.
+6. Clicking the cover photo on the gallery page sets the hero focal point; setting a new cover photo recenters it.
 
 ### Inbound: Renew & Un-archive Galleries from `photographer-crm`
 
