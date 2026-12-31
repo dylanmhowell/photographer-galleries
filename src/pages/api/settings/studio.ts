@@ -5,6 +5,10 @@ import { studios } from "../../../db/schema";
 import { BODY_FONTS, HEADING_FONTS, normalizeHexColor } from "../../../lib/brand";
 import { isDemoUserEmail } from "../../../lib/env";
 import {
+  DEFAULT_GALLERY_HERO_LAYOUT,
+  GALLERY_HERO_LAYOUTS,
+} from "../../../lib/hero-layout";
+import {
   invalidatePhotographerSessionCache,
   requirePhotographer,
 } from "../../../lib/request";
@@ -41,6 +45,9 @@ const studioSettingsSchema = z.object({
   brandHeadingFont: z.string().trim().max(64).optional().default(""),
   brandBodyFont: z.string().trim().max(64).optional().default(""),
   defaultGalleryTheme: z.enum(["light", "dark"]).default("light"),
+  defaultHeroLayout: z
+    .enum(GALLERY_HERO_LAYOUTS)
+    .default(DEFAULT_GALLERY_HERO_LAYOUT),
   defaultPrivacyMode: z.enum(["standard", "password", "private"]).default("standard"),
   defaultRequireGuestEmail: z.boolean().default(true),
   defaultExpiryMonths: z.coerce.number().int().min(1).max(120).default(12),
@@ -77,6 +84,11 @@ export const POST: APIRoute = async (context) => {
     brandHeadingFont: String(form.get("brandHeadingFont") ?? ""),
     brandBodyFont: String(form.get("brandBodyFont") ?? ""),
     defaultGalleryTheme: String(form.get("defaultGalleryTheme") ?? "light"),
+    defaultHeroLayout: String(
+      form.get("defaultHeroLayout") ??
+        studio.defaultHeroLayout ??
+        DEFAULT_GALLERY_HERO_LAYOUT,
+    ),
     defaultPrivacyMode: String(form.get("defaultPrivacyMode") ?? "standard"),
     defaultRequireGuestEmail: form.get("defaultRequireGuestEmail") === "on",
     defaultExpiryMonths: String(form.get("defaultExpiryMonths") ?? "12"),
@@ -180,6 +192,7 @@ export const POST: APIRoute = async (context) => {
         ? data.brandBodyFont
         : null,
       defaultGalleryTheme: data.defaultGalleryTheme,
+      defaultHeroLayout: data.defaultHeroLayout,
       defaultPrivacyMode: data.defaultPrivacyMode,
       defaultRequireGuestEmail: data.defaultRequireGuestEmail,
       defaultExpiryMonths: data.defaultExpiryMonths,

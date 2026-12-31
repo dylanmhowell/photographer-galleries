@@ -1,4 +1,5 @@
 ---
+import HeroLayoutPicker from "../../components/HeroLayoutPicker.astro";
 import AppLayout from "../../layouts/AppLayout.astro";
 import {
   BODY_FONTS,
@@ -8,6 +9,7 @@ import {
   resolveBrand,
 } from "../../lib/brand";
 import { isDemoUserEmail } from "../../lib/env";
+import { normalizeGalleryHeroLayout } from "../../lib/hero-layout";
 import { resolveError, resolveNotice } from "../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 import {
@@ -27,6 +29,7 @@ const sectionLabel = resolveGallerySectionLabel(studio);
 const brand = resolveBrand(studio);
 const brandFontsUrl = googleFontsHref(brand);
 const brandVars = brandCssVariables(brand);
+const defaultHeroLayout = normalizeGalleryHeroLayout(studio.defaultHeroLayout);
 const renewalDollars =
   studio.archiveRenewalPriceCents != null
     ? (studio.archiveRenewalPriceCents / 100).toFixed(2).replace(/\.00$/, "")
@@ -220,6 +223,14 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
             </select>
           </div>
         </div>
+
+        <HeroLayoutPicker
+          name="defaultHeroLayout"
+          value={defaultHeroLayout}
+          legend="Default hero cover layout"
+          hint="Choose how the opening cover photo and client details appear on new galleries (can be overridden per gallery)."
+          disabled={isDemo}
+        />
 
         <div class="field">
           <label for="gallerySectionLabel">Gallery grouping label (singular)</label>
@@ -418,47 +429,123 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
         </p>
         <div
           class:list={[
-            "mt-3 overflow-hidden rounded-xl border p-6 text-center",
+            "mt-3 overflow-hidden rounded-xl border",
             studio.defaultGalleryTheme === "dark"
               ? "border-stone-800 bg-stone-950 text-stone-100"
               : "border-[var(--color-line)] text-stone-900",
           ]}
           style={studio.defaultGalleryTheme === "dark" ? undefined : `${brandVars}; background: var(--color-paper);`}
         >
-          {
-            brand.logoUrl ? (
-              <img
-                src={brand.logoUrl}
-                alt={studioName}
-                class="mx-auto mb-3 h-10 w-auto max-w-[9rem] object-contain"
-              />
-            ) : (
+          {defaultHeroLayout === "split" ? (
+            <div class="grid min-h-[11.5rem] grid-cols-[46%_54%]">
+              <div class="flex flex-col justify-between p-4 text-left">
+                {brand.logoUrl ? (
+                  <img
+                    src={brand.logoUrl}
+                    alt={studioName}
+                    class="h-6 w-auto max-w-[6rem] object-contain object-left"
+                  />
+                ) : (
+                  <p
+                    class="truncate text-[9px] font-semibold uppercase tracking-[0.18em] opacity-70"
+                    style={`font-family: ${brand.bodyFont.family};`}
+                  >
+                    {studioName}
+                  </p>
+                )}
+                <div class="my-auto py-3">
+                  <h3
+                    class="text-lg font-normal leading-tight tracking-tight"
+                    style={`font-family: ${brand.headingFont.family};`}
+                  >
+                    Hannah &amp; Devon
+                  </h3>
+                  <p
+                    class="mt-1 text-[9px] uppercase tracking-[0.18em] opacity-65"
+                    style={`font-family: ${brand.bodyFont.family};`}
+                  >
+                    McCall, Idaho
+                  </p>
+                </div>
+                <span class="inline-flex size-6 items-center justify-center rounded-full border border-current/25 text-[10px] opacity-70">
+                  ↓
+                </span>
+              </div>
+              <div class="bg-gradient-to-br from-stone-400 via-stone-500 to-stone-700" />
+            </div>
+          ) : defaultHeroLayout === "above" ? (
+            <div class="flex flex-col items-center px-4 pb-3 pt-4 text-center">
+              {brand.logoUrl ? (
+                <img
+                  src={brand.logoUrl}
+                  alt={studioName}
+                  class="h-6 w-auto max-w-[7rem] object-contain"
+                />
+              ) : (
+                <p
+                  class="text-[9px] font-semibold uppercase tracking-[0.18em] opacity-70"
+                  style={`font-family: ${brand.bodyFont.family};`}
+                >
+                  {studioName}
+                </p>
+              )}
+              <h3
+                class="mt-2 text-lg font-normal tracking-tight"
+                style={`font-family: ${brand.headingFont.family};`}
+              >
+                Hannah &amp; Devon
+              </h3>
               <p
-                class="text-xs font-semibold uppercase tracking-[0.18em] opacity-75"
+                class="mt-0.5 text-[9px] uppercase tracking-[0.18em] opacity-65"
                 style={`font-family: ${brand.bodyFont.family};`}
               >
-                {studioName}
+                McCall, Idaho
               </p>
-            )
-          }
-          <h3
-            class="mt-2 text-2xl font-semibold tracking-tight"
-            style={`font-family: ${brand.headingFont.family};`}
-          >
-            Hannah &amp; Devon
-          </h3>
-          <p
-            class="mt-1 text-xs opacity-75"
-            style={`font-family: ${brand.bodyFont.family};`}
-          >
-            October 14, 2026 · Payette Lake, Idaho
-          </p>
-          <span
-            class="mt-4 inline-block rounded-lg px-4 py-2 text-xs font-semibold text-white"
-            style={`background: ${brand.accentColor}; font-family: ${brand.bodyFont.family};`}
-          >
-            Open gallery
-          </span>
+              <div class="mt-3 h-24 w-full bg-gradient-to-br from-stone-400 via-stone-500 to-stone-700" />
+              <span class="mt-2.5 inline-flex size-6 items-center justify-center rounded-full border border-current/25 text-[10px] opacity-70">
+                ↓
+              </span>
+            </div>
+          ) : (
+            <div class="flex flex-col">
+              <div class="flex items-center justify-center border-b border-current/10 px-4 py-2.5">
+                {brand.logoUrl ? (
+                  <img
+                    src={brand.logoUrl}
+                    alt={studioName}
+                    class="h-6 w-auto max-w-[7rem] object-contain"
+                  />
+                ) : (
+                  <p
+                    class="text-[9px] font-semibold uppercase tracking-[0.18em] opacity-75"
+                    style={`font-family: ${brand.bodyFont.family};`}
+                  >
+                    {studioName}
+                  </p>
+                )}
+              </div>
+              <div class="relative flex h-36 flex-col items-center justify-end bg-gradient-to-br from-stone-400 via-stone-500 to-stone-700 px-4 pb-3 text-center text-white">
+                <div class="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/55 to-transparent" />
+                <div class="relative z-10 flex flex-col items-center">
+                  <h3
+                    class="text-lg font-normal tracking-tight"
+                    style={`font-family: ${brand.headingFont.family};`}
+                  >
+                    Hannah &amp; Devon
+                  </h3>
+                  <p
+                    class="mt-0.5 text-[9px] uppercase tracking-[0.18em] text-white/85"
+                    style={`font-family: ${brand.bodyFont.family};`}
+                  >
+                    McCall, Idaho
+                  </p>
+                  <span class="mt-2 inline-flex size-5 items-center justify-center rounded-full border border-white/45 text-[9px] text-white/90">
+                    ↓
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
         <p class="mt-3 text-xs text-[var(--color-ink-muted)]">
           Save settings to refresh the preview with newly selected fonts, colors, or logo.

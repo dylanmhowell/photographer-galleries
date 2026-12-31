@@ -165,6 +165,7 @@ export const POST: APIRoute = async (context) => {
     eventDate,
     status: "draft",
     theme: studio.defaultGalleryTheme,
+    heroLayout: studio.defaultHeroLayout,
     privacyMode,
     requireGuestEmail:
       privacyMode === "private" ? false : studio.defaultRequireGuestEmail,

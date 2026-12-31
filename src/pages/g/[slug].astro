@@ -1,5 +1,6 @@
 ---
 import { and, asc, eq } from "drizzle-orm";
+import GalleryHero from "../../components/GalleryHero.astro";
 import Icon from "../../components/Icon.astro";
 import {
   favoriteItems,
@@ -34,6 +35,10 @@ import {
   resolveGalleryViewer,
   verifyClientPreAuthToken,
 } from "../../lib/gallery-access";
+import {
+  normalizeGalleryHeroLayout,
+  resolveGalleryHeroCopy,
+} from "../../lib/hero-layout";
 import { isDemoLoginEnabled } from "../../lib/env";
 import { buildPhotoMediaUrls } from "../../lib/r2";
 import { getAppContext } from "../../lib/request";
@@ -492,6 +497,8 @@ const clientStateJson =
 const instagramUrl = studio.instagramHandle
   ? `https://instagram.com/${studio.instagramHandle.replace(/^@/, "")}`
   : null;
+const heroLayout = normalizeGalleryHeroLayout(gallery.heroLayout);
+const heroCopy = resolveGalleryHeroCopy(gallery);
 ---
 
 <GalleryLayout
@@ -1070,139 +1077,22 @@ const instagramUrl = studio.instagramHandle
         </div>
       )}
 
-      {/* Full-Bleed Editorial Cover Hero */}
-      {coverPhoto ? (
-        <header class="relative flex min-h-[70vh] flex-col justify-between overflow-hidden bg-stone-950 text-white sm:min-h-[82vh]">
-          <img
-            src={coverPhoto.webUrl}
-            alt={gallery.title}
-            class="absolute inset-0 h-full w-full object-cover"
-            style={`object-position: ${gallery.coverFocalX}% ${gallery.coverFocalY}%;`}
-            fetchpriority="high"
-          />
-          <div
-            class="absolute inset-0 bg-gradient-to-b from-black/50 via-black/15 to-black/75"
-            aria-hidden="true"
-          />
-
-          {/* Hero Top Bar */}
-          <div class="relative z-10 mx-auto flex w-full max-w-[1600px] items-center justify-between gap-4 px-5 py-5 sm:px-8">
-            <div class="flex items-center gap-3">
-              {brand.logoUrl ? (
-                <img
-                  src={brand.logoUrl}
-                  alt={studioName}
-                  class="max-h-10 w-auto object-contain drop-shadow"
-                />
-              ) : (
-                <span class="text-xs font-semibold uppercase tracking-[0.22em] text-white/90">
-                  {studioName}
-                </span>
-              )}
-            </div>
-
-            <div class="flex items-center gap-2.5 text-xs">
-              {viewer.effectiveRole === "client" && (
-                <span class="rounded-full border border-white/25 bg-black/35 px-3 py-1 font-semibold backdrop-blur-sm">
-                  Client Access
-                </span>
-              )}
-              {visitorDisplayEmail && (
-                <span class="hidden rounded-full border border-white/20 bg-black/30 px-3 py-1 text-white/85 backdrop-blur-sm sm:inline">
-                  {visitorDisplayEmail}
-                </span>
-              )}
-              {viewer.session && (
-                <form
-                  method="POST"
-                  action={`/api/g/${encodeURIComponent(gallery.slug)}/sign-out`}
-                >
-                  <button
-                    type="submit"
-                    class="rounded-full border border-white/25 bg-black/35 px-3 py-1 font-semibold text-white/90 backdrop-blur-sm transition hover:bg-black/55"
-                  >
-                    Sign out
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-
-          {/* Hero Title & Scroll CTA */}
-          <div class="relative z-10 mx-auto w-full max-w-[1600px] px-5 pb-12 pt-20 sm:px-8 sm:pb-16">
-            <div class="max-w-3xl">
-              {(formattedEventDate || gallery.location) && (
-                <p class="text-xs font-semibold uppercase tracking-[0.22em] text-white/85">
-                  {[formattedEventDate, gallery.location].filter(Boolean).join(" · ")}
-                </p>
-              )}
-              <h1 class="mt-3 font-display text-4xl font-semibold tracking-tight text-white drop-shadow-sm sm:text-6xl">
-                {gallery.title}
-              </h1>
-              {gallery.subtitle && (
-                <p class="mt-3 max-w-2xl text-base text-white/85 sm:text-lg">
-                  {gallery.subtitle}
-                </p>
-              )}
-              <div class="mt-7 flex flex-wrap items-center gap-3">
-                <a
-                  href="#gallery-nav"
-                  class="inline-flex items-center gap-2 rounded-full border border-white/35 bg-white/15 px-5 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-white/25"
-                >
-                  View Gallery
-                  <span class="text-white/75">({mainVisibleCount.toLocaleString()})</span>
-                </a>
-                {canDownloadAny && mainVisibleCount > 0 && (
-                  <button
-                    type="button"
-                    data-open-download-modal="gallery"
-                    class="inline-flex items-center gap-2 rounded-full bg-[var(--color-accent)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
-                  >
-                    <Icon name="download" class="size-4" />
-                    Download Gallery
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </header>
-      ) : (
-        <header class="border-b border-[var(--color-line)] px-5 py-12 sm:px-8">
-          <div class="mx-auto max-w-[1600px]">
-            <div class="flex flex-wrap items-center justify-between gap-4">
-              {brand.logoUrl ? (
-                <img
-                  src={brand.logoUrl}
-                  alt={studioName}
-                  class="max-h-10 w-auto object-contain"
-                />
-              ) : (
-                <p class="text-xs font-semibold uppercase tracking-[0.22em] text-[var(--color-ink-muted)]">
-                  {studioName}
-                </p>
-              )}
-              {viewer.session && (
-                <form
-                  method="POST"
-                  action={`/api/g/${encodeURIComponent(gallery.slug)}/sign-out`}
-                >
-                  <button type="submit" class="btn btn-secondary py-1.5 text-xs">
-                    Sign out
-                  </button>
-                </form>
-              )}
-            </div>
-            <h1 class="mt-6 font-display text-4xl font-semibold tracking-tight">
-              {gallery.title}
-            </h1>
-            {(formattedEventDate || gallery.location) && (
-              <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
-                {[formattedEventDate, gallery.location].filter(Boolean).join(" · ")}
-              </p>
-            )}
-          </div>
-        </header>
-      )}
+      {/* Clean Editorial Cover Hero (3 layout presets: split | above | overlay) */}
+      <GalleryHero
+        layout={heroLayout}
+        heading={heroCopy.heading}
+        location={heroCopy.location}
+        studioName={studioName}
+        logoUrl={brand.logoUrl}
+        websiteUrl={studio.websiteUrl}
+        coverPhoto={
+          coverPhoto
+            ? { webUrl: coverPhoto.webUrl, alt: heroCopy.heading }
+            : null
+        }
+        coverFocalX={gallery.coverFocalX}
+        coverFocalY={gallery.coverFocalY}
+      />
 
       {/* Sticky Scene & Favorites Navigation Bar */}
       <nav
@@ -1347,6 +1237,26 @@ const instagramUrl = studio.instagramHandle
                   <span>Download</span>
                 </button>
               </>
+            )}
+            {viewer.session && (
+              <form
+                method="POST"
+                action={`/api/g/${encodeURIComponent(gallery.slug)}/sign-out`}
+              >
+                <button
+                  type="submit"
+                  aria-label="Sign out of gallery"
+                  title={
+                    visitorDisplayEmail
+                      ? `Signed in as ${visitorDisplayEmail} — Sign out`
+                      : "Sign out"
+                  }
+                  class="inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2 py-1.5 text-xs font-semibold text-[var(--color-ink-muted)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-ink)]"
+                >
+                  <Icon name="logout" class="size-3.5" />
+                  <span class="sr-only">Sign out</span>
+                </button>
+              </form>
             )}
           </div>
         </div>
@@ -1638,6 +1548,29 @@ const instagramUrl = studio.instagramHandle
           </div>
           {formattedExpiresAt && (
             <p class="mt-1">Online gallery active through {formattedExpiresAt}</p>
+          )}
+          {(viewer.session || viewer.effectiveRole === "client") && (
+            <div class="mt-3 flex flex-wrap items-center justify-center gap-2.5 text-[11px]">
+              {viewer.effectiveRole === "client" && (
+                <span class="rounded-full border border-[var(--color-line)] px-2.5 py-0.5 font-semibold text-[var(--color-ink)]">
+                  Client Access
+                </span>
+              )}
+              {visitorDisplayEmail && <span>{visitorDisplayEmail}</span>}
+              {viewer.session && (
+                <form
+                  method="POST"
+                  action={`/api/g/${encodeURIComponent(gallery.slug)}/sign-out`}
+                >
+                  <button
+                    type="submit"
+                    class="underline transition hover:text-[var(--color-ink)]"
+                  >
+                    Sign out
+                  </button>
+                </form>
+              )}
+            </div>
           )}
         </div>
       </footer>
