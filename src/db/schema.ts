@@ -50,6 +50,8 @@ export type AnalyticsEventMetadata = {
 
 export type GalleryTheme = "light" | "dark";
 
+export type GalleryHeroLayout = "split" | "above" | "overlay";
+
 export type BlogStoryRowLayout =
   | "1-up"
   | "2-up"
@@ -107,6 +109,11 @@ export const studios = pgTable(
       .$type<GalleryTheme>()
       .notNull()
       .default("light"),
+    /** Default client gallery cover hero layout */
+    defaultHeroLayout: text("default_hero_layout")
+      .$type<GalleryHeroLayout>()
+      .notNull()
+      .default("split"),
     /** Default months a delivered gallery stays active before archiving */
     defaultExpiryMonths: integer("default_expiry_months").notNull().default(12),
     /** Default privacy level for newly created galleries */
@@ -161,6 +168,11 @@ export const galleries = pgTable(
     coverFocalX: integer("cover_focal_x").notNull().default(50),
     coverFocalY: integer("cover_focal_y").notNull().default(50),
     theme: text("theme").$type<GalleryTheme>().notNull().default("light"),
+    /** Client gallery cover hero layout preset: split | above | overlay */
+    heroLayout: text("hero_layout")
+      .$type<GalleryHeroLayout>()
+      .notNull()
+      .default("split"),
     /** 3-tier privacy preset: standard | password | private (client-only/boudoir) */
     privacyMode: galleryPrivacyModeEnum("privacy_mode")
       .notNull()

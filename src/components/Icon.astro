@@ -26,6 +26,7 @@ export type IconName =
   | "external-link"
   | "chevron-up"
   | "chevron-down"
+  | "arrow-down"
   | "trash"
   | "code"
   | "file-text"
@@ -187,6 +188,12 @@ const { name, class: className = "size-5" } = Astro.props;
   )}
   {name === "chevron-up" && <path d="m18 15-6-6-6 6" />}
   {name === "chevron-down" && <path d="m6 9 6 6 6-6" />}
+  {name === "arrow-down" && (
+    <>
+      <path d="M12 5v14" />
+      <path d="m18 13-6 6-6-6" />
+    </>
+  )}
   {name === "trash" && (
     <>
       <path d="M3 6h18" />

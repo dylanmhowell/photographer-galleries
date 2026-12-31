@@ -3,6 +3,10 @@ import { z } from "zod";
 import { galleries, scenes } from "../../../db/schema";
 import { isDemoUserEmail } from "../../../lib/env";
 import { addMonths, generateUniqueGallerySlug } from "../../../lib/galleries";
+import {
+  DEFAULT_GALLERY_HERO_LAYOUT,
+  GALLERY_HERO_LAYOUTS,
+} from "../../../lib/hero-layout";
 import { createId } from "../../../lib/id";
 import { requirePhotographer } from "../../../lib/request";
 import { hashSecret } from "../../../lib/security";
@@ -28,6 +32,9 @@ const createGallerySchema = z.object({
   galleryPassword: z.string().trim().max(120).optional().default(""),
   downloadPin: z.string().trim().max(32).optional().default(""),
   theme: z.enum(["light", "dark"]).default("light"),
+  heroLayout: z
+    .enum(GALLERY_HERO_LAYOUTS)
+    .default(DEFAULT_GALLERY_HERO_LAYOUT),
   expiresAt: z.string().trim().max(32).optional().default(""),
 });
 
@@ -55,6 +62,11 @@ export const POST: APIRoute = async (context) => {
     galleryPassword: String(form.get("galleryPassword") ?? ""),
     downloadPin: String(form.get("downloadPin") ?? ""),
     theme: String(form.get("theme") ?? studio.defaultGalleryTheme),
+    heroLayout: String(
+      form.get("heroLayout") ??
+        studio.defaultHeroLayout ??
+        DEFAULT_GALLERY_HERO_LAYOUT,
+    ),
     expiresAt: String(form.get("expiresAt") ?? ""),
   });
 
@@ -99,6 +111,7 @@ export const POST: APIRoute = async (context) => {
     eventDate,
     status: "draft",
     theme: data.theme,
+    heroLayout: data.heroLayout,
     privacyMode: data.privacyMode,
     requireGuestEmail:
       data.privacyMode === "private" ? false : data.requireGuestEmail,

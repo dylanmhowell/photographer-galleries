@@ -1,0 +1,126 @@
+---
+import {
+  GALLERY_HERO_LAYOUT_OPTIONS,
+  normalizeGalleryHeroLayout,
+  type GalleryHeroLayout,
+} from "../lib/hero-layout";
+
+type Props = {
+  name: string;
+  value: GalleryHeroLayout | string | null | undefined;
+  legend?: string;
+  hint?: string;
+  disabled?: boolean;
+  id?: string;
+};
+
+const {
+  name,
+  value,
+  legend = "Hero cover layout",
+  hint,
+  disabled = false,
+  id,
+} = Astro.props;
+
+const selected = normalizeGalleryHeroLayout(value);
+---
+
+<fieldset id={id} class="grid gap-2">
+  <legend class="text-[0.8125rem] font-semibold text-[var(--color-ink-muted)]">
+    {legend}
+  </legend>
+  {hint && (
+    <p class="text-xs text-[var(--color-ink-muted)]">{hint}</p>
+  )}
+
+  <div class="grid gap-3 sm:grid-cols-3">
+    {GALLERY_HERO_LAYOUT_OPTIONS.map((opt) => {
+      const isChecked = selected === opt.value;
+      return (
+        <label
+          class:list={[
+            "hero-layout-card group relative flex flex-col gap-2.5 rounded-xl border border-[var(--color-line)] bg-white p-3 text-left transition",
+            disabled ? "cursor-not-allowed opacity-65" : "cursor-pointer hover:border-stone-400",
+          ]}
+        >
+          <input
+            type="radio"
+            name={name}
+            value={opt.value}
+            checked={isChecked}
+            disabled={disabled}
+            class="sr-only"
+          />
+
+          {/* Mini schematic preview */}
+          <div
+            aria-hidden="true"
+            class="relative aspect-[16/10] w-full overflow-hidden rounded-lg border border-[var(--color-line)] bg-[#f7f4ef]"
+          >
+            {opt.value === "split" && (
+              <div class="grid h-full grid-cols-[38%_62%]">
+                <div class="flex flex-col justify-between p-2.5">
+                  <span class="h-1.5 w-6 rounded-full bg-stone-400/80" />
+                  <div class="grid gap-1">
+                    <span class="h-2 w-11 rounded-full bg-stone-800" />
+                    <span class="h-1 w-7 rounded-full bg-stone-400" />
+                  </div>
+                  <span class="flex size-3.5 items-center justify-center rounded-full border border-stone-400/80 text-[8px] leading-none text-stone-500">
+                    ↓
+                  </span>
+                </div>
+                <div class="bg-gradient-to-br from-stone-400 via-stone-500 to-stone-700" />
+              </div>
+            )}
+
+            {opt.value === "above" && (
+              <div class="flex h-full flex-col justify-between px-2.5 pb-1.5 pt-2">
+                <div class="flex flex-col items-center gap-1">
+                  <span class="h-1 w-6 rounded-full bg-stone-400/80" />
+                  <span class="h-2 w-14 rounded-full bg-stone-800" />
+                  <span class="h-1 w-9 rounded-full bg-stone-400" />
+                </div>
+                <div class="mt-1.5 flex-1 rounded-[3px] bg-gradient-to-br from-stone-400 via-stone-500 to-stone-700" />
+                <span class="mx-auto mt-1 flex size-3 items-center justify-center rounded-full border border-stone-400/80 text-[7px] leading-none text-stone-500">
+                  ↓
+                </span>
+              </div>
+            )}
+
+            {opt.value === "overlay" && (
+              <div class="flex h-full flex-col">
+                <div class="flex items-center justify-center border-b border-stone-300/80 py-1.5">
+                  <span class="h-1.5 w-8 rounded-full bg-stone-500/80" />
+                </div>
+                <div class="relative flex flex-1 flex-col items-center justify-end bg-gradient-to-br from-stone-400 via-stone-500 to-stone-700 pb-2">
+                  <div class="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/50 to-transparent" />
+                  <div class="relative z-10 flex flex-col items-center gap-1">
+                    <span class="h-2 w-14 rounded-full bg-white/95" />
+                    <span class="h-1 w-8 rounded-full bg-white/75" />
+                    <span class="mt-0.5 flex size-3 items-center justify-center rounded-full border border-white/60 text-[7px] leading-none text-white/90">
+                      ↓
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div class="grid gap-0.5">
+            <span class="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--color-ink)]">
+              <span>{opt.label}</span>
+              <span
+                aria-hidden="true"
+                class="hero-layout-dot size-2.5 shrink-0 rounded-full border border-stone-300 transition"
+              />
+            </span>
+            <span class="text-[11px] leading-snug text-[var(--color-ink-muted)]">
+              {opt.description}
+            </span>
+          </div>
+        </label>
+      );
+    })}
+  </div>
+</fieldset>

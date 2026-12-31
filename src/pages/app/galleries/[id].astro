@@ -1,5 +1,6 @@
 ---
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import HeroLayoutPicker from "../../../components/HeroLayoutPicker.astro";
 import Icon from "../../../components/Icon.astro";
 import {
   favoriteItems,
@@ -12,6 +13,7 @@ import {
 import AppLayout from "../../../layouts/AppLayout.astro";
 import { resolveCrmWebhookConfig } from "../../../lib/crm-webhook";
 import { isDemoUserEmail } from "../../../lib/env";
+import { findGalleryHeroLayoutOption } from "../../../lib/hero-layout";
 import { formatBytes } from "../../../lib/galleries";
 import {
   GALLERY_SORT_OPTIONS,
@@ -317,6 +319,7 @@ const recoveredClientLink = await recoverClientAccessUrl({
 const clientLinkUrl = recoveredClientLink ?? freshClientLink;
 const studioName = resolveStudioName(studio);
 const sectionLabel = resolveGallerySectionLabel(studio);
+const activeHeroLayout = findGalleryHeroLayoutOption(gallery.heroLayout);
 const isDemo = isDemoUserEmail(user.email, env);
 const error = resolveError(Astro.url.searchParams.get("error"));
 const notice = resolveNotice(
@@ -471,6 +474,13 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                 Click the cover to set the focal point used by the gallery hero.
               </p>
             </div>
+            <a
+              href="#gallery-hero-layout"
+              class="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-line)] bg-white px-3 py-1 text-xs font-semibold text-[var(--color-ink)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            >
+              <span>Hero layout: {activeHeroLayout.label}</span>
+              <span class="text-[var(--color-accent)]">Change</span>
+            </a>
           </div>
 
           <div class="mt-3 relative overflow-hidden rounded-xl" style="aspect-ratio: 16/9;">
@@ -1738,6 +1748,13 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
           <input id="crmJobId" name="crmJobId" type="text" value={gallery.crmJobId ?? ""} />
         </div>
       </div>
+
+      <HeroLayoutPicker
+        id="gallery-hero-layout"
+        name="heroLayout"
+        value={gallery.heroLayout}
+        disabled={isDemo}
+      />
 
       <div class="grid gap-4 sm:grid-cols-2">
         <div class="field">

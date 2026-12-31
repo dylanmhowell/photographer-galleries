@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db";
-import { galleries, studios } from "../db/schema";
+import { galleries, studios, type GalleryHeroLayout } from "../db/schema";
 import type { DemoPhotoArtSpec } from "./demo-images";
 
 export const DEFAULT_DEMO_STUDIO_NAME = "Cedar & Light Photography";
@@ -37,6 +37,7 @@ export type DemoSeedGallerySpec = {
   status: "active" | "draft" | "archived";
   privacyMode: "standard" | "password" | "private";
   theme: "light" | "dark";
+  heroLayout: GalleryHeroLayout;
   requireGuestEmail: boolean;
   password?: string;
   downloadPin?: string;
@@ -58,6 +59,7 @@ export const DEMO_GALLERIES_SPEC: readonly DemoSeedGallerySpec[] = [
     status: "active",
     privacyMode: "standard",
     theme: "light",
+    heroLayout: "split",
     requireGuestEmail: true,
     clientName: "Hannah & Devon",
     clientEmail: "hannah@example.com",
@@ -176,6 +178,7 @@ export const DEMO_GALLERIES_SPEC: readonly DemoSeedGallerySpec[] = [
     status: "active",
     privacyMode: "password",
     theme: "light",
+    heroLayout: "above",
     requireGuestEmail: true,
     password: DEMO_PASSWORD_GALLERY_PASSWORD,
     downloadPin: DEMO_PASSWORD_GALLERY_PIN,
@@ -246,6 +249,7 @@ export const DEMO_GALLERIES_SPEC: readonly DemoSeedGallerySpec[] = [
     status: "active",
     privacyMode: "private",
     theme: "dark",
+    heroLayout: "overlay",
     requireGuestEmail: false,
     password: DEMO_PRIVATE_GALLERY_PASSCODE,
     clientName: "Elena",

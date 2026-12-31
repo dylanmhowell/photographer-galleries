@@ -3,6 +3,10 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { galleries } from "../../../../db/schema";
 import { isDemoUserEmail } from "../../../../lib/env";
+import {
+  DEFAULT_GALLERY_HERO_LAYOUT,
+  GALLERY_HERO_LAYOUTS,
+} from "../../../../lib/hero-layout";
 import { invalidateGalleryMediaCache } from "../../../../lib/media-cache";
 import { requirePhotographer } from "../../../../lib/request";
 import { hashSecret } from "../../../../lib/security";
@@ -14,6 +18,7 @@ const updateGallerySchema = z.object({
   eventDate: z.string().trim().max(32).optional().default(""),
   status: z.enum(["draft", "active", "archived"]),
   theme: z.enum(["light", "dark"]),
+  heroLayout: z.enum(GALLERY_HERO_LAYOUTS),
   privacyMode: z.enum(["standard", "password", "private"]),
   requireGuestEmail: z.boolean().default(true),
   clientName: z.string().trim().max(160).optional().default(""),
@@ -63,6 +68,11 @@ export const POST: APIRoute = async (context) => {
     eventDate: String(form.get("eventDate") ?? ""),
     status: String(form.get("status") ?? existing.status),
     theme: String(form.get("theme") ?? existing.theme),
+    heroLayout: String(
+      form.get("heroLayout") ??
+        existing.heroLayout ??
+        DEFAULT_GALLERY_HERO_LAYOUT,
+    ),
     privacyMode: String(form.get("privacyMode") ?? existing.privacyMode),
     requireGuestEmail: form.get("requireGuestEmail") === "on",
     clientName: String(form.get("clientName") ?? ""),
@@ -126,6 +136,7 @@ export const POST: APIRoute = async (context) => {
       eventDate,
       status: data.status,
       theme: data.theme,
+      heroLayout: data.heroLayout,
       privacyMode: data.privacyMode,
       requireGuestEmail:
         data.privacyMode === "private" ? false : data.requireGuestEmail,
