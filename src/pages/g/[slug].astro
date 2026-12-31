@@ -1108,7 +1108,7 @@ const instagramUrl = studio.instagramHandle
             const isFav = activeInitialFavorites.has(photo.id);
             return (
               <figure
-                class="gallery-tile group"
+                class="gallery-tile"
                 style={`--ar: ${ar};`}
                 data-photo-tile={photo.id}
                 data-scene-id={photo.sceneId ?? ""}
@@ -1152,24 +1152,16 @@ const instagramUrl = studio.instagramHandle
                 )}
 
                 {/* Hover / Touch Action Controls */}
-                <div class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/65 via-black/25 to-transparent px-2.5 pb-2.5 pt-8 opacity-100 transition sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
+                <div class="gallery-tile-actions pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-8">
                   <div class="pointer-events-auto flex items-center gap-1.5">
                     <button
                       type="button"
                       data-fav-toggle={photo.id}
                       aria-pressed={isFav ? "true" : "false"}
                       aria-label={isFav ? "Remove from Favorites" : "Add to Favorites"}
-                      class:list={[
-                        "flex size-9 items-center justify-center rounded-full backdrop-blur-sm transition",
-                        isFav
-                          ? "bg-rose-600 text-white"
-                          : "bg-black/45 text-white hover:bg-black/70",
-                      ]}
+                      class="flex size-9 items-center justify-center rounded-full"
                     >
-                      <Icon
-                        name={isFav ? "heart-filled" : "heart"}
-                        class="size-4"
-                      />
+                      <Icon name="heart" class="size-4" />
                     </button>
 
                     {canHidePhotos && !photo.hiddenByPhotographer && (
@@ -1362,6 +1354,19 @@ const instagramUrl = studio.instagramHandle
             </button>
           )}
         </div>
+      </div>
+
+      {/* Background save errors */}
+      <div
+        role="status"
+        aria-live="polite"
+        class="pointer-events-none fixed inset-x-0 bottom-20 z-[55] flex justify-center px-4"
+      >
+        <p
+          data-favorites-error
+          hidden
+          class="rounded-full bg-stone-900 px-4 py-2.5 text-center text-sm font-medium text-white shadow-lg ring-1 ring-white/15"
+        ></p>
       </div>
 
       {/* MODAL: CREATE NEW FAVORITES LIST */}
