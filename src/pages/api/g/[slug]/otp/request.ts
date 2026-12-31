@@ -51,6 +51,15 @@ export const POST: APIRoute = async (context) => {
     return context.redirect(`${galleryPath}?step=otp&error=invalid_email`);
   }
 
+  // Fail closed before checking whether `submittedEmail` matches `clientEmail` so
+  // missing email configuration cannot be used as an email-enumeration oracle.
+  const isProdBuild = Boolean(
+    (import.meta as ImportMeta & { env?: { PROD?: boolean } }).env?.PROD,
+  );
+  if (isProdBuild && !env.RESEND_API_KEY?.trim()) {
+    return context.redirect(`${galleryPath}?step=otp&error=otp_unavailable`);
+  }
+
   const expectedClientEmail = normalizeEmail(gallery.clientEmail);
   const emailMatches =
     expectedClientEmail !== null &&
@@ -92,7 +101,10 @@ export const POST: APIRoute = async (context) => {
       studioReplyTo: gallery.studio.contactEmail,
     });
     if (!delivery.delivered) {
-      return context.redirect(`${galleryPath}?step=otp&error=otp_unavailable`);
+      console.error(
+        "Private gallery OTP email delivery failed for gallery",
+        gallery.id,
+      );
     }
   }
 

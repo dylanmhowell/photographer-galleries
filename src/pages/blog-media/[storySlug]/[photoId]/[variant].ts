@@ -113,8 +113,7 @@ async function handleBlogMedia(
 
   const etag = formatStrongEtag(object.etag);
   const headers = buildMediaHeaders({
-    contentType:
-      object.httpMetadata?.contentType || photoVariantContentType(rawVariant),
+    contentType: photoVariantContentType(rawVariant),
     size: object.size,
     etag,
     mode: decision.mode,

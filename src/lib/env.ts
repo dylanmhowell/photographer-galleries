@@ -63,7 +63,7 @@ export function isDemoLoginEnabled(
   env: Pick<AppEnv, "DEMO_LOGIN_ENABLED" | "DEMO_EMAIL" | "DEMO_PASSWORD">,
 ): boolean {
   const toggle = env.DEMO_LOGIN_ENABLED?.trim().toLowerCase();
-  if (toggle === "false" || toggle === "0") {
+  if (toggle !== "true" && toggle !== "1") {
     return false;
   }
   const email = env.DEMO_EMAIL?.trim();

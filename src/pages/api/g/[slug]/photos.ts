@@ -10,6 +10,7 @@ import {
 import {
   fallbackClientVisitorEmail,
   findGalleryBySlug,
+  isVisitorAccessibleToRole,
   normalizeEmail,
   resolveGalleryViewer,
 } from "../../../../lib/gallery-access";
@@ -68,9 +69,12 @@ export const GET: APIRoute = async (context) => {
           eq(galleryVisitors.id, viewer.session.vid),
           eq(galleryVisitors.galleryId, gallery.id),
         ),
-        columns: { id: true },
+        columns: { id: true, role: true },
       });
-      visitorId = existing?.id ?? null;
+      visitorId =
+        existing && isVisitorAccessibleToRole(existing.role, viewer.effectiveRole)
+          ? existing.id
+          : null;
     } else if (viewer.isAdmin) {
       const adminEmail =
         normalizeEmail(viewer.adminEmail) ??

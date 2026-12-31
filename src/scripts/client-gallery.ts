@@ -1927,9 +1927,15 @@ function initClientGallery(): void {
     });
 
     if (!res.ok) {
+      const errData = (await res.json().catch(() => null)) as {
+        error?: string;
+      } | null;
       if (guestEmailError) {
         guestEmailError.hidden = false;
-        guestEmailError.textContent = "Please enter a valid email address.";
+        guestEmailError.textContent =
+          errData?.error === "client_email_requires_client_link"
+            ? "That email belongs to the primary client. Please open your private Client Link from the studio."
+            : "Please enter a valid email address.";
       }
       return;
     }

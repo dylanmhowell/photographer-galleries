@@ -317,7 +317,7 @@ test("Cloudflare scheduled Worker hook skips demo deployments and invokes archiv
   assert.equal(ran.summary?.checkedGalleries, 2);
 });
 
-test("demo login flag identifies demo deployments that must skip HTTP archival cron", () => {
+test("demo login flag fails closed unless DEMO_LOGIN_ENABLED is explicitly enabled", () => {
   assert.equal(
     isDemoLoginEnabled({
       DEMO_LOGIN_ENABLED: "true",
@@ -328,10 +328,26 @@ test("demo login flag identifies demo deployments that must skip HTTP archival c
   );
   assert.equal(
     isDemoLoginEnabled({
+      DEMO_LOGIN_ENABLED: "1",
       DEMO_EMAIL: "demo@example.com",
       DEMO_PASSWORD: "demo-password-123",
     }),
     true,
+  );
+  assert.equal(
+    isDemoLoginEnabled({
+      DEMO_EMAIL: "demo@example.com",
+      DEMO_PASSWORD: "demo-password-123",
+    }),
+    false,
+  );
+  assert.equal(
+    isDemoLoginEnabled({
+      DEMO_LOGIN_ENABLED: "no",
+      DEMO_EMAIL: "demo@example.com",
+      DEMO_PASSWORD: "demo-password-123",
+    }),
+    false,
   );
   assert.equal(isDemoLoginEnabled({}), false);
 });

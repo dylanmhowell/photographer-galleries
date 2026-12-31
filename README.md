@@ -290,7 +290,7 @@ jobs:
 
 ### Inbound: Create Draft Galleries on Booking (`POST /api/webhooks/galleries`)
 
-When a job is booked in `photographer-crm`, send a `POST` request to `/api/webhooks/galleries` authenticated with `Authorization: Bearer <CRM_INBOUND_WEBHOOK_SECRET || RENEWAL_WEBHOOK_SECRET>`:
+When a job is booked in `photographer-crm`, send a `POST` request to `/api/webhooks/galleries` authenticated with `Authorization: Bearer <CRM_INBOUND_WEBHOOK_SECRET>`:
 
 ```bash
 curl -X POST https://galleries.yourdomain.com/api/webhooks/galleries \

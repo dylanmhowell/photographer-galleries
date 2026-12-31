@@ -10,6 +10,7 @@ import {
   canRoleViewPhoto,
   fallbackClientVisitorEmail,
   findGalleryBySlug,
+  isVisitorAccessibleToRole,
   normalizeEmail,
   resolveGalleryViewer,
   upsertGalleryVisitor,
@@ -32,9 +33,11 @@ async function resolveVisitorId(
         eq(galleryVisitors.id, viewer.session.vid),
         eq(galleryVisitors.galleryId, galleryId),
       ),
-      columns: { id: true },
+      columns: { id: true, role: true },
     });
-    if (row) return row.id;
+    if (row && isVisitorAccessibleToRole(row.role, viewer.effectiveRole)) {
+      return row.id;
+    }
   }
 
   if (viewer.isAdmin) {

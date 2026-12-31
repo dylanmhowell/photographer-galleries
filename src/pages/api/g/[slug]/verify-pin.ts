@@ -4,7 +4,10 @@ import {
   resolveGalleryViewer,
   setGallerySessionCookie,
 } from "../../../../lib/gallery-access";
-import { createGallerySessionToken } from "../../../../lib/gallery-session";
+import {
+  computeGalleryCredentialVersions,
+  createGallerySessionToken,
+} from "../../../../lib/gallery-session";
 import { getAppContext } from "../../../../lib/request";
 import {
   checkEdgeRateLimit,
@@ -65,12 +68,19 @@ export const POST: APIRoute = async (context) => {
     return Response.json({ error: "invalid_pin" }, { status: 401 });
   }
 
+  const versions = await computeGalleryCredentialVersions(
+    gallery,
+    env.GALLERY_SESSION_SECRET,
+  );
   const token = await createGallerySessionToken(
     {
       gid: gallery.id,
       role: viewer.session?.role ?? "guest",
       ...(viewer.session?.vid ? { vid: viewer.session.vid } : {}),
       ...(viewer.session?.email ? { email: viewer.session.email } : {}),
+      ...(viewer.session?.cv ? { cv: viewer.session.cv } : {}),
+      ...(viewer.session?.pv ? { pv: viewer.session.pv } : {}),
+      ...(versions.pinVersion ? { dv: versions.pinVersion } : {}),
       pinVerified: true,
     },
     env.GALLERY_SESSION_SECRET,

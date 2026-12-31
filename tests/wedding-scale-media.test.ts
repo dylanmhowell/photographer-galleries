@@ -11,6 +11,8 @@ import {
   getCachedGalleryMediaBundle,
   invalidateGalleryMediaCache,
   getCachedAdminStudioId,
+  invalidateAdminStudioCache,
+  mediaGalleryCacheKey,
   clearMediaCachesForTest,
   checkMediaRateLimit,
   buildPrivateMediaCacheControl,
@@ -188,7 +190,7 @@ test("getCachedGalleryMediaBundle falls back to KV and writes back", async () =>
   const kvCalls: { key: string; value: string; options?: { expirationTtl?: number } }[] = [];
   const kv: MediaCacheKvLike = {
     get: async (key: string) => {
-      if (key === "media:gal:v1:g4") return null;
+      if (key === mediaGalleryCacheKey("g4")) return null;
       return null;
     },
     put: async (key: string, value: string, options?: { expirationTtl?: number }) => {
@@ -219,7 +221,7 @@ test("getCachedGalleryMediaBundle falls back to KV and writes back", async () =>
   kvCalls.length = 0;
   const kv2: MediaCacheKvLike = {
     get: async (key: string) => {
-      if (key === "media:gal:v1:g4") return JSON.stringify(result);
+      if (key === mediaGalleryCacheKey("g4")) return JSON.stringify(result);
       return null;
     },
     put: async () => {},
@@ -308,6 +310,11 @@ test("getCachedAdminStudioId TTL expiry", async () => {
   // After 30s TTL
   await getCachedAdminStudioId("hash-expiry", loader, now + 30_001);
   assert.equal(callCount, 2, "loader called again after TTL");
+
+  // Explicit eviction on sign-out clears cache before TTL
+  invalidateAdminStudioCache("hash-expiry");
+  await getCachedAdminStudioId("hash-expiry", loader, now + 30_002);
+  assert.equal(callCount, 3, "loader called immediately after explicit eviction");
 });
 
 // ── checkMediaRateLimit ──────────────────────────────────────────────────────

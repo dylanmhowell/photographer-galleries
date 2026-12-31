@@ -29,6 +29,7 @@ import {
   findGalleryBySlug,
   formatCentsAsAnnualPrice,
   isSyntheticVisitorEmail,
+  isVisitorAccessibleToRole,
   normalizeEmail,
   resolveGalleryViewer,
   verifyClientPreAuthToken,
@@ -95,6 +96,8 @@ const GATE_ERRORS: Record<string, string> = {
     "That private Client Link is invalid or has been replaced. Request a 6-digit code below or ask the studio for a fresh link.",
   invalid_password: "Incorrect gallery password. Please try again.",
   invalid_email: "Please enter a valid email address.",
+  client_email_requires_client_link:
+    "That email belongs to the primary client. Please open your private Client Link from the studio to access your client session and favorites.",
   password_not_configured:
     "This password-protected gallery doesn't have a password configured yet. Please contact the studio.",
   private_gallery_only:
@@ -210,7 +213,7 @@ if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
             eq(galleryVisitors.id, viewer.session.vid),
             eq(galleryVisitors.galleryId, gallery.id),
           ),
-          columns: { id: true },
+          columns: { id: true, role: true },
         })
       : adminVisitorEmail
         ? db.query.galleryVisitors.findFirst({
@@ -218,12 +221,17 @@ if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
               eq(galleryVisitors.galleryId, gallery.id),
               eq(galleryVisitors.email, adminVisitorEmail),
             ),
-            columns: { id: true },
+            columns: { id: true, role: true },
           })
         : Promise.resolve(undefined),
   ]);
 
-  const visitorId = resolvedVisitor?.id ?? null;
+  const visitorId = viewer.session?.vid
+    ? resolvedVisitor &&
+      isVisitorAccessibleToRole(resolvedVisitor.role, viewer.effectiveRole)
+      ? resolvedVisitor.id
+      : null
+    : (resolvedVisitor?.id ?? null);
   hasVisitorEmailRecord = Boolean(visitorId || viewer.isAdmin);
 
   // Record a deduplicated gallery view off the critical path via waitUntil.

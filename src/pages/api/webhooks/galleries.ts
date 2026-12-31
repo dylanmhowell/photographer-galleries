@@ -11,21 +11,40 @@ import { provisionGalleryWebhookSchema } from "../../../lib/crm-webhook";
 import { addMonths, generateUniqueGallerySlug } from "../../../lib/galleries";
 import { createId } from "../../../lib/id";
 import { getAppContext } from "../../../lib/request";
+import { checkEdgeRateLimit, getClientIp } from "../../../lib/security";
 
 /**
  * Inbound draft-gallery provisioning webhook (e.g. triggered by `photographer-crm` when a job is booked).
- * Protected by `Authorization: Bearer <CRM_INBOUND_WEBHOOK_SECRET || RENEWAL_WEBHOOK_SECRET>`
+ * Protected by `Authorization: Bearer <CRM_INBOUND_WEBHOOK_SECRET>`
  * (CSRF-exempt under `/api/webhooks/`).
  *
  * Idempotent on `crmJobId`: if a gallery with that `crmJobId` already exists for the studio,
  * returns it without creating a duplicate.
  */
 export const POST: APIRoute = async (context) => {
-  const { db, env } = await getAppContext(context);
+  const { db, env, kv } = await getAppContext(context);
 
-  const expectedSecret =
-    env.CRM_INBOUND_WEBHOOK_SECRET?.trim() ||
-    env.RENEWAL_WEBHOOK_SECRET?.trim();
+  const ip = getClientIp(context.request);
+  const rate = await checkEdgeRateLimit(
+    kv,
+    `webhook:galleries:${ip}`,
+    60,
+    15 * 60_000,
+  );
+  if (!rate.allowed) {
+    return Response.json(
+      { ok: false, error: "rate_limited" },
+      {
+        status: 429,
+        headers: {
+          "Cache-Control": "no-store",
+          "Retry-After": String(rate.retryAfterSeconds),
+        },
+      },
+    );
+  }
+
+  const expectedSecret = env.CRM_INBOUND_WEBHOOK_SECRET?.trim();
   const auth = await verifyBearerSecret(context.request, expectedSecret);
   if (!auth.ok) {
     return Response.json(
