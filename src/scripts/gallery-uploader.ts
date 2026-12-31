@@ -1,5 +1,10 @@
 import { crc32Hex } from "../lib/crc32";
 import { extractExifTakenAt } from "../lib/exif";
+import {
+  isHeicFile,
+  isSupportedUploadImage,
+  replaceHeicExtensionWithJpg,
+} from "../lib/heic";
 
 type QueuedFile = {
   clientFileId: string;
@@ -20,6 +25,8 @@ type UploadInitItem = {
 };
 
 type PreparedPhoto = {
+  filename: string;
+  mimeType: string | null;
   width: number;
   height: number;
   thumbBytes: Uint8Array;
@@ -36,10 +43,7 @@ const INIT_BATCH_SIZE = 20;
 const UPLOAD_CONCURRENCY = 3;
 
 function isSupportedImage(file: File): boolean {
-  if (file.type === "image/jpeg" || file.type === "image/png" || file.type === "image/webp") {
-    return true;
-  }
-  return /\.(jpe?g|png|webp)$/i.test(file.name);
+  return isSupportedUploadImage(file);
 }
 
 async function encodeScaledCanvas(
@@ -79,20 +83,39 @@ async function encodeScaledCanvas(
 }
 
 async function preparePhotoVariants(file: File): Promise<PreparedPhoto> {
-  const [fullBuffer, bitmap] = await Promise.all([
-    file.arrayBuffer(),
-    createImageBitmap(file),
-  ]);
+  const heic = isHeicFile(file);
+  const fullBuffer = await file.arrayBuffer();
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    if (heic) {
+      throw new Error(
+        `${file.name}: This browser cannot decode HEIC natively. Upload from Safari/macOS or use the CLI uploader (scripts/upload-gallery.mjs with heic-convert).`,
+      );
+    }
+    throw new Error(`${file.name}: Could not decode image.`);
+  }
 
   try {
-    const fullBytes = new Uint8Array(fullBuffer);
-    const takenAt = extractExifTakenAt(fullBytes);
-    const [thumbBytes, webBytes] = await Promise.all([
+    const rawBytes = new Uint8Array(fullBuffer);
+    const takenAt = extractExifTakenAt(rawBytes);
+    const [thumbBytes, webBytes, fullBytes] = await Promise.all([
       encodeScaledCanvas(bitmap, THUMB_MAX_EDGE, "image/webp", 0.8),
       encodeScaledCanvas(bitmap, WEB_MAX_EDGE, "image/jpeg", 0.86),
+      heic
+        ? encodeScaledCanvas(
+            bitmap,
+            Math.max(bitmap.width, bitmap.height),
+            "image/jpeg",
+            0.94,
+          )
+        : Promise.resolve(rawBytes),
     ]);
 
     return {
+      filename: heic ? replaceHeicExtensionWithJpg(file.name) : file.name,
+      mimeType: heic ? "image/jpeg" : file.type || null,
       width: bitmap.width,
       height: bitmap.height,
       thumbBytes,
@@ -305,13 +328,18 @@ function initUploader(): void {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              files: batch.map((item) => ({
-                clientFileId: item.clientFileId,
-                filename: item.file.name,
-                mimeType: item.file.type || null,
-                sceneId: item.folderName ? null : selectedSceneId,
-                folderName: item.folderName,
-              })),
+              files: batch.map((item) => {
+                const heic = isHeicFile(item.file);
+                return {
+                  clientFileId: item.clientFileId,
+                  filename: heic
+                    ? replaceHeicExtensionWithJpg(item.file.name)
+                    : item.file.name,
+                  mimeType: heic ? "image/jpeg" : item.file.type || null,
+                  sceneId: item.folderName ? null : selectedSceneId,
+                  folderName: item.folderName,
+                };
+              }),
             }),
           },
         );
@@ -367,8 +395,8 @@ function initUploader(): void {
               finishedBySlot[slotIdx] = {
                 photoId: target.photoId,
                 sceneId: target.sceneId,
-                filename: next.file.name,
-                mimeType: next.file.type || null,
+                filename: prepared.filename,
+                mimeType: prepared.mimeType,
                 r2KeyPrefix: target.r2KeyPrefix,
                 width: prepared.width,
                 height: prepared.height,
@@ -383,6 +411,9 @@ function initUploader(): void {
             } catch (err) {
               failed += 1;
               console.error("Failed uploading", next.file.name, err);
+              if (err instanceof Error && err.message.includes("HEIC")) {
+                showError(err.message);
+              }
             }
             setProgress(
               completed + failed,
@@ -449,7 +480,7 @@ function initUploader(): void {
     if (!e.dataTransfer) return;
     const files = await collectDroppedFiles(e.dataTransfer);
     if (files.length === 0) {
-      showError("No JPEG, PNG, or WebP images found in what you dropped.");
+      showError("No JPEG, PNG, WebP, or HEIC images found in what you dropped.");
       return;
     }
     await runUpload(files);

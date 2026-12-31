@@ -7,6 +7,8 @@ export const ORIGINAL_IMAGE_CONTENT_TYPES = [
   "image/jpeg",
   "image/png",
   "image/webp",
+  "image/heic",
+  "image/heif",
 ] as const;
 
 export type OriginalImageContentType =
@@ -24,9 +26,13 @@ export function normalizeOriginalImageContentType(
   if (ORIGINAL_IMAGE_CONTENT_TYPE_SET.has(value)) {
     return value as OriginalImageContentType;
   }
+  if (value === "image/heic-sequence") return "image/heic";
+  if (value === "image/heif-sequence") return "image/heif";
   const name = filename?.trim() ?? "";
   if (/\.png$/i.test(name)) return "image/png";
   if (/\.webp$/i.test(name)) return "image/webp";
+  if (/\.heic$/i.test(name)) return "image/heic";
+  if (/\.heif$/i.test(name)) return "image/heif";
   return "image/jpeg";
 }
 

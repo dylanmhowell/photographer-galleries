@@ -21,6 +21,11 @@ import { galleries, photos, scenes } from "../src/db/schema.ts";
 import { crc32Hex } from "../src/lib/crc32.ts";
 import { extractExifTakenAt } from "../src/lib/exif.ts";
 import { normalizeSceneNameFromFolder } from "../src/lib/galleries.ts";
+import {
+  isHeicFile,
+  isSupportedUploadImage,
+  replaceHeicExtensionWithJpg,
+} from "../src/lib/heic.ts";
 import { createId, slugify } from "../src/lib/id.ts";
 import {
   buildPhotoKeyPrefix,
@@ -58,6 +63,59 @@ async function loadSharp() {
   }
 }
 
+async function loadHeicConvert() {
+  try {
+    const mod = await import("heic-convert");
+    return mod.default ?? mod;
+  } catch {
+    return null;
+  }
+}
+
+async function decodeImageForSharp(sharp, rawBuffer, filename) {
+  const heic = isHeicFile({ name: filename });
+  if (!heic) {
+    return {
+      sourceBuffer: rawBuffer,
+      fullBuffer: rawBuffer,
+      filename,
+      originalMimeType: normalizeOriginalImageContentType(null, filename),
+    };
+  }
+
+  try {
+    // Test if sharp's bundled libvips has libheif decoding support.
+    const probe = sharp(rawBuffer).rotate();
+    await probe.metadata();
+    const convertedFull = await probe.clone().jpeg({ quality: 94, mozjpeg: true }).toBuffer();
+    return {
+      sourceBuffer: convertedFull,
+      fullBuffer: convertedFull,
+      filename: replaceHeicExtensionWithJpg(filename),
+      originalMimeType: "image/jpeg",
+    };
+  } catch {
+    const heicConvert = await loadHeicConvert();
+    if (!heicConvert) {
+      throw new Error(
+        `HEIC decoding requires either libheif in sharp or optional \`heic-convert\` (install with: npm i -D heic-convert).`,
+      );
+    }
+    const output = await heicConvert({
+      buffer: rawBuffer,
+      format: "JPEG",
+      quality: 0.94,
+    });
+    const convertedFull = Buffer.from(output);
+    return {
+      sourceBuffer: convertedFull,
+      fullBuffer: convertedFull,
+      filename: replaceHeicExtensionWithJpg(filename),
+      originalMimeType: "image/jpeg",
+    };
+  }
+}
+
 async function collectFiles(rootDir) {
   const results = [];
   const entries = await fs.readdir(rootDir, { withFileTypes: true });
@@ -69,7 +127,7 @@ async function collectFiles(rootDir) {
       const subEntries = await fs.readdir(fullPath, { withFileTypes: true });
       subEntries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       for (const sub of subEntries) {
-        if (sub.isFile() && /\.(jpe?g|png|webp)$/i.test(sub.name)) {
+        if (sub.isFile() && isSupportedUploadImage({ name: sub.name })) {
           results.push({
             filePath: path.join(fullPath, sub.name),
             filename: sub.name,
@@ -77,7 +135,7 @@ async function collectFiles(rootDir) {
           });
         }
       }
-    } else if (entry.isFile() && /\.(jpe?g|png|webp)$/i.test(entry.name)) {
+    } else if (entry.isFile() && isSupportedUploadImage({ name: entry.name })) {
       results.push({
         filePath: fullPath,
         filename: entry.name,
@@ -135,7 +193,7 @@ async function main() {
 
   const files = await collectFiles(path.resolve(args.dir));
   if (files.length === 0) {
-    console.log("No JPEG/PNG/WebP images found.");
+    console.log("No JPEG/PNG/WebP/HEIC images found.");
     return;
   }
 
@@ -145,7 +203,15 @@ async function main() {
     .where(eq(photos.galleryId, gallery.id));
   const existingNames = new Set(existingPhotos.map((p) => p.filename.toLowerCase()));
 
-  const pending = files.filter((f) => !existingNames.has(f.filename.toLowerCase()));
+  const pending = files.filter((f) => {
+    const targetName = isHeicFile({ name: f.filename })
+      ? replaceHeicExtensionWithJpg(f.filename)
+      : f.filename;
+    return (
+      !existingNames.has(f.filename.toLowerCase()) &&
+      !existingNames.has(targetName.toLowerCase())
+    );
+  });
   console.log(
     `Found ${files.length} images (${files.length - pending.length} already uploaded, ${pending.length} to upload).`,
   );
@@ -209,9 +275,13 @@ async function main() {
       const item = pending[idx];
       const sortOrder = nextSort + idx;
       try {
-        const fullBuffer = await fs.readFile(item.filePath);
-        const takenAtIso = extractExifTakenAt(fullBuffer);
-        const image = sharp(fullBuffer).rotate();
+        const rawBuffer = await fs.readFile(item.filePath);
+        const decoded = await decodeImageForSharp(sharp, rawBuffer, item.filename);
+        const fullBuffer = decoded.fullBuffer;
+        const targetFilename = decoded.filename;
+        const takenAtIso =
+          extractExifTakenAt(fullBuffer) ?? extractExifTakenAt(rawBuffer);
+        const image = sharp(decoded.sourceBuffer).rotate();
         const meta = await image.metadata();
         const width = meta.width || 1;
         const height = meta.height || 1;
@@ -231,10 +301,7 @@ async function main() {
 
         const photoId = createId();
         const r2KeyPrefix = buildPhotoKeyPrefix(gallery.studioId, gallery.id, photoId);
-        const originalMimeType = normalizeOriginalImageContentType(
-          null,
-          item.filename,
-        );
+        const originalMimeType = decoded.originalMimeType;
         const r2Base = {
           accountId: process.env.R2_ACCOUNT_ID.trim(),
           accessKeyId: process.env.R2_ACCESS_KEY_ID.trim(),
@@ -278,7 +345,7 @@ async function main() {
           id: photoId,
           galleryId: gallery.id,
           sceneId,
-          filename: item.filename,
+          filename: targetFilename,
           r2KeyPrefix,
           mimeType: originalMimeType,
           width,

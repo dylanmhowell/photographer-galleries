@@ -63,6 +63,9 @@ export function selectStudioGalleriesWithStats(db: Db, studioId: string) {
       slug: galleries.slug,
       title: galleries.title,
       subtitle: galleries.subtitle,
+      location: galleries.location,
+      clientName: galleries.clientName,
+      clientEmail: galleries.clientEmail,
       coverPhotoId: galleries.coverPhotoId,
       eventDate: galleries.eventDate,
       status: galleries.status,
@@ -92,4 +95,62 @@ export function addMonths(date: Date, months: number): Date {
   const result = new Date(date.getTime());
   result.setMonth(result.getMonth() + months);
   return result;
+}
+
+export type DashboardStatusFilter = "all" | "active" | "draft" | "archived";
+export type DashboardPrivacyFilter = "all" | "standard" | "password" | "private";
+
+export function normalizeDashboardStatusFilter(
+  raw: string | null | undefined,
+): DashboardStatusFilter {
+  const val = raw?.trim().toLowerCase();
+  if (val === "active" || val === "draft" || val === "archived") return val;
+  return "all";
+}
+
+export function normalizeDashboardPrivacyFilter(
+  raw: string | null | undefined,
+): DashboardPrivacyFilter {
+  const val = raw?.trim().toLowerCase();
+  if (val === "standard" || val === "password" || val === "private") return val;
+  return "all";
+}
+
+export type FilterableDashboardGallery = {
+  title: string;
+  slug: string;
+  location?: string | null;
+  clientName?: string | null;
+  clientEmail?: string | null;
+  status: "draft" | "active" | "archived";
+  privacyMode: "standard" | "password" | "private";
+};
+
+export function filterStudioGalleries<T extends FilterableDashboardGallery>(
+  items: readonly T[],
+  opts: {
+    query?: string | null;
+    status?: DashboardStatusFilter;
+    privacy?: DashboardPrivacyFilter;
+  },
+): T[] {
+  const needle = opts.query?.trim().toLowerCase() ?? "";
+  const status = opts.status ?? "all";
+  const privacy = opts.privacy ?? "all";
+
+  return items.filter((item) => {
+    if (status !== "all" && item.status !== status) return false;
+    if (privacy !== "all" && item.privacyMode !== privacy) return false;
+    if (!needle) return true;
+    const haystack = [
+      item.title,
+      item.slug,
+      item.location ?? "",
+      item.clientName ?? "",
+      item.clientEmail ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(needle);
+  });
 }

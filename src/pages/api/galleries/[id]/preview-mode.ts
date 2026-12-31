@@ -5,8 +5,9 @@ import { previewGuestCookieName } from "../../../../lib/gallery-access";
 import { requirePhotographer } from "../../../../lib/request";
 
 /**
- * Set or clear the "preview as guest" cookie so the photographer can
- * see password/email gates while browsing a gallery as a visitor.
+ * Set or clear the gallery preview mode cookie so the owning photographer can
+ * preview a gallery as a Guest (gates + guest visibility) or as a Client
+ * (client access controls + no guest download PIN), or return to Admin view.
  */
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
@@ -26,24 +27,28 @@ export const POST: APIRoute = async (context) => {
   }
 
   const form = await context.request.formData();
-  const mode = String(form.get("mode") ?? "").trim();
+  const mode = String(form.get("mode") ?? "").trim().toLowerCase();
+  const stayOnGallery = String(form.get("stay") ?? "").trim() === "1";
   const cookieName = previewGuestCookieName(gallery.id);
   const isHttps = context.url.protocol === "https:";
+  const galleryPath = `/g/${encodeURIComponent(gallery.slug)}`;
 
-  if (mode === "guest") {
-    context.cookies.set(cookieName, "1", {
+  if (mode === "guest" || mode === "client") {
+    context.cookies.set(cookieName, mode, {
       path: "/",
       httpOnly: true,
       secure: isHttps,
       sameSite: "lax",
       maxAge: 60 * 60 * 2,
     });
-    return context.redirect(`/g/${encodeURIComponent(gallery.slug)}`);
+    return context.redirect(galleryPath);
   }
 
   if (mode === "admin") {
     context.cookies.delete(cookieName, { path: "/" });
-    return context.redirect(`/app/galleries/${gallery.id}`);
+    return context.redirect(
+      stayOnGallery ? galleryPath : `/app/galleries/${gallery.id}`,
+    );
   }
 
   return context.redirect(`/app/galleries/${gallery.id}?error=invalid_gallery`);
