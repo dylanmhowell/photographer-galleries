@@ -6,6 +6,7 @@ import {
   resolveGalleryViewer,
 } from "../../../../../../lib/gallery-access";
 import { isDemoLoginEnabled } from "../../../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../../../lib/media-cache";
 import { getAppContext } from "../../../../../../lib/request";
 
 /**
@@ -20,7 +21,7 @@ export const POST: APIRoute = async (context) => {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 
-  const { db, env } = await getAppContext(context);
+  const { db, env, kv } = await getAppContext(context);
   if (isDemoLoginEnabled(env)) {
     return Response.json({ error: "demo_readonly" }, { status: 403 });
   }
@@ -62,6 +63,8 @@ export const POST: APIRoute = async (context) => {
     .update(photos)
     .set({ hiddenByClient: nextHidden })
     .where(eq(photos.id, photo.id));
+
+  await invalidateGalleryMediaCache(gallery.id, kv);
 
   return Response.json({
     ok: true,

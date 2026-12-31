@@ -19,6 +19,10 @@ import {
   sortGalleryPhotos,
 } from "../../../lib/gallery-order";
 import {
+  DEFAULT_GALLERY_PAGE_SIZE,
+  slicePage,
+} from "../../../lib/grid-pagination";
+import {
   formatLightroomFilenames,
   isSyntheticVisitorEmail,
 } from "../../../lib/gallery-access";
@@ -163,6 +167,24 @@ const visiblePhotos =
 
 const orientationCounts = countPhotosByOrientation(visiblePhotos);
 const initialOrientationMatchCount = orientationCounts[activeOrientationFilter];
+const isPaginatedEditor = visiblePhotos.length > DEFAULT_GALLERY_PAGE_SIZE;
+const orientationMatchedPhotos =
+  activeOrientationFilter === "all"
+    ? visiblePhotos
+    : visiblePhotos.filter(
+        (p) => getPhotoOrientation(p.width, p.height) === activeOrientationFilter,
+      );
+const editorPage = isPaginatedEditor
+  ? slicePage(orientationMatchedPhotos, 0, DEFAULT_GALLERY_PAGE_SIZE)
+  : {
+      items: visiblePhotos,
+      totalCount: orientationMatchedPhotos.length,
+      offset: 0,
+      limit: Math.max(1, visiblePhotos.length),
+      hasMore: false,
+      nextCursor: null as number | null,
+    };
+const initialEditorPhotos = editorPage.items;
 
 const resolvedGalleryId = gallery.id;
 function buildGalleryFilterHref(scene: string): string {
@@ -504,6 +526,13 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
     data-is-demo={isDemo ? "1" : "0"}
     data-section-singular={sectionLabel.singular}
     data-initial-orientation={activeOrientationFilter}
+    data-active-scene={activeSceneFilter}
+    data-active-sort={activeSort}
+    data-paginated={isPaginatedEditor ? "1" : "0"}
+    data-page-size={String(DEFAULT_GALLERY_PAGE_SIZE)}
+    data-total-count={String(editorPage.totalCount)}
+    data-next-cursor={editorPage.nextCursor !== null ? String(editorPage.nextCursor) : ""}
+    data-return-to={currentPathWithQuery}
   >
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex flex-wrap items-baseline gap-2">
@@ -1125,7 +1154,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
             data-thumb-fit="fill"
             class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
           >
-          {visiblePhotos.map((photo) => {
+          {initialEditorPhotos.map((photo) => {
             const isCover = gallery.coverPhotoId === photo.id;
             const photoFolderName = photo.sceneId
               ? (sceneNameById.get(photo.sceneId) ?? null)
@@ -1271,6 +1300,27 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
               </div>
             );
           })}
+          </div>
+
+          <div
+            data-editor-pagination
+            hidden={!editorPage.hasMore}
+            class="mt-6 flex flex-col items-center gap-2.5 text-center"
+          >
+            <p
+              class="text-xs text-[var(--color-ink-muted)]"
+              data-editor-pagination-status
+            >
+              Showing {initialEditorPhotos.length.toLocaleString()} of {editorPage.totalCount.toLocaleString()} photos
+            </p>
+            <button
+              type="button"
+              data-editor-load-more
+              class="btn btn-secondary py-1.5 text-xs"
+            >
+              Load more photos
+            </button>
+            <div data-editor-sentinel class="h-1 w-full" aria-hidden="true"></div>
           </div>
         </>
       )

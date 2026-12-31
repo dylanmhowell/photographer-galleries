@@ -48,6 +48,15 @@ type ClientGalleryState = {
   scenes: ClientScene[];
   photos: ClientPhoto[];
   favoriteLists: ClientFavoriteList[];
+  pagination?: {
+    enabled: boolean;
+    pageSize: number;
+    totalMainCount: number;
+    totalHiddenCount: number;
+    totalInActiveTab: number;
+    hasMore: boolean;
+    nextCursor: number | null;
+  };
 };
 
 type DownloadManifestPart = {
@@ -90,6 +99,10 @@ const EYE_PATH =
   '<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_PATH =
   '<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>';
+const HEART_PATH =
+  '<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
+const DOWNLOAD_PATH =
+  '<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>';
 
 function triggerFileDownload(url: string): void {
   const link = document.createElement("a");
@@ -143,6 +156,7 @@ function initClientGallery(): void {
   });
 
   let activeTab = "all";
+  let activeSort: GallerySortMode = state.initialSort ?? "default";
   let activeListId: string | null = state.favoriteLists[0]?.id ?? null;
   let lightboxPhotoId: string | null = null;
   let lastFocusedEl: HTMLElement | null = null;
@@ -153,8 +167,25 @@ function initClientGallery(): void {
     : "web";
   let manifestRequestSeq = 0;
 
+  const isPaginated = Boolean(state.pagination?.enabled);
+  const pageSize = state.pagination?.pageSize ?? 60;
+  let totalMainCount = state.pagination?.totalMainCount ?? state.photos.filter((p) => !p.hiddenByClient && !p.hiddenByPhotographer).length;
+  let totalHiddenCount = state.pagination?.totalHiddenCount ?? state.photos.filter((p) => p.hiddenByClient || p.hiddenByPhotographer).length;
+  let totalInActiveTab = state.pagination?.totalInActiveTab ?? totalMainCount;
+  let hasMorePhotos = Boolean(state.pagination?.hasMore);
+  let nextCursor: number | null = state.pagination?.nextCursor ?? null;
+  let loadingPhotos = false;
+  let pageRequestSeq = 0;
+  const sceneTotalCounts = new Map<string, number>(
+    state.scenes.map((s) => [s.id, s.count]),
+  );
+
   // DOM references
   const photoGrid = root.querySelector<HTMLElement>("[data-photo-grid]");
+  const paginationWrap = root.querySelector<HTMLElement>("[data-grid-pagination]");
+  const paginationStatus = root.querySelector<HTMLElement>("[data-grid-pagination-status]");
+  const loadMoreBtn = root.querySelector<HTMLButtonElement>("[data-grid-load-more]");
+  const gridSentinel = root.querySelector<HTMLElement>("[data-grid-sentinel]");
   const sortSelect = root.querySelector(
     "[data-gallery-sort-select]",
   ) as HTMLSelectElement | null;
@@ -269,17 +300,205 @@ function initClientGallery(): void {
     return state.photos.filter((p) => matchesTab(p, activeTab, favSet));
   }
 
-  function applyPhotoSort(mode: GallerySortMode, updateUrl = true): void {
-    state.photos = sortGalleryPhotos(state.photos, mode);
+  function createPhotoTile(photo: ClientPhoto, favSet: Set<string>): HTMLElement {
+    const ar = Number((Math.max(1, photo.width) / Math.max(1, photo.height)).toFixed(4));
+    const isFav = favSet.has(photo.id);
+    const isHidden = isPhotoInHiddenTab(photo);
 
-    if (photoGrid) {
+    const figure = document.createElement("figure");
+    figure.className = "gallery-tile";
+    figure.style.setProperty("--ar", String(ar));
+    figure.dataset.photoTile = photo.id;
+    figure.dataset.sceneId = photo.sceneId ?? "";
+    figure.dataset.hiddenClient = photo.hiddenByClient ? "1" : "0";
+    figure.dataset.hiddenAdmin = photo.hiddenByPhotographer ? "1" : "0";
+
+    const frameBtn = document.createElement("button");
+    frameBtn.type = "button";
+    frameBtn.className = "gallery-tile-frame w-full border-0 bg-transparent p-0 text-left";
+    frameBtn.dataset.openLightbox = photo.id;
+    frameBtn.setAttribute("aria-label", `Open ${photo.filename} in lightbox`);
+
+    const img = document.createElement("img");
+    img.src = `/media/${state.galleryId}/${photo.id}/thumb`;
+    img.alt = photo.alt;
+    img.width = photo.width;
+    img.height = photo.height;
+    img.loading = "lazy";
+    img.decoding = "async";
+    frameBtn.appendChild(img);
+    figure.appendChild(frameBtn);
+
+    let badge: HTMLElement | null = null;
+    if (isHidden || state.canHide) {
+      badge = document.createElement("span");
+      badge.dataset.tileHiddenBadge = "";
+      badge.hidden = !isHidden;
+      badge.className =
+        "pointer-events-none absolute left-2 top-2 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm";
+      badge.textContent = photo.hiddenByPhotographer
+        ? "Hidden (Admin)"
+        : "Hidden from guests";
+      figure.appendChild(badge);
+    }
+
+    const actions = document.createElement("div");
+    actions.className =
+      "gallery-tile-actions pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-8";
+
+    const leftActions = document.createElement("div");
+    leftActions.className = "pointer-events-auto flex items-center gap-1.5";
+
+    const favBtn = document.createElement("button");
+    favBtn.type = "button";
+    favBtn.dataset.favToggle = photo.id;
+    favBtn.setAttribute("aria-pressed", isFav ? "true" : "false");
+    favBtn.setAttribute(
+      "aria-label",
+      isFav ? "Remove from Favorites" : "Add to Favorites",
+    );
+    favBtn.className = "flex size-9 items-center justify-center rounded-full";
+    favBtn.innerHTML = HEART_PATH;
+    leftActions.appendChild(favBtn);
+
+    let hideBtn: HTMLButtonElement | null = null;
+    if (state.canHide && !photo.hiddenByPhotographer) {
+      hideBtn = document.createElement("button");
+      hideBtn.type = "button";
+      hideBtn.dataset.hideToggle = photo.id;
+      hideBtn.setAttribute("aria-pressed", photo.hiddenByClient ? "true" : "false");
+      const label = photo.hiddenByClient
+        ? "Unhide photo for guests"
+        : "Hide photo from guests";
+      hideBtn.setAttribute("aria-label", label);
+      hideBtn.title = label;
+      hideBtn.className =
+        "flex size-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/70";
+      hideBtn.innerHTML = photo.hiddenByClient ? EYE_PATH : EYE_OFF_PATH;
+      leftActions.appendChild(hideBtn);
+    }
+
+    actions.appendChild(leftActions);
+
+    if (state.allowWebDownload || state.allowFullResDownload) {
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.dataset.quickDownload = photo.id;
+      dlBtn.setAttribute("aria-label", `Download ${photo.filename}`);
+      dlBtn.title = "Download photo";
+      dlBtn.className =
+        "pointer-events-auto flex size-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/70";
+      dlBtn.innerHTML = DOWNLOAD_PATH;
+      actions.appendChild(dlBtn);
+    }
+
+    figure.appendChild(actions);
+
+    tileMap.set(photo.id, figure);
+    tileControlsMap.set(photo.id, {
+      badge,
+      favBtn,
+      hideBtn,
+      rendered: `${isFav ? 1 : 0}${photo.hiddenByClient ? 1 : 0}`,
+    });
+
+    return figure;
+  }
+
+  function updatePaginationUi(visibleCount: number): void {
+    if (!paginationWrap) return;
+    const total = isPaginated ? Math.max(visibleCount, totalInActiveTab) : visibleCount;
+    paginationWrap.hidden = !isPaginated || (!hasMorePhotos && !loadingPhotos);
+    if (paginationStatus) {
+      setText(
+        paginationStatus,
+        loadingPhotos
+          ? `Loading photos… (${visibleCount.toLocaleString()} of ${total.toLocaleString()})`
+          : `Showing ${visibleCount.toLocaleString()} of ${total.toLocaleString()} photos`,
+      );
+    }
+    if (loadMoreBtn) {
+      loadMoreBtn.disabled = loadingPhotos;
+      loadMoreBtn.textContent = loadingPhotos ? "Loading…" : "Load more photos";
+    }
+  }
+
+  async function fetchPhotosPage(opts: { replace: boolean }): Promise<void> {
+    if (!isPaginated || !photoGrid) return;
+    if (!opts.replace && (!hasMorePhotos || loadingPhotos || nextCursor === null)) {
+      return;
+    }
+
+    const seq = ++pageRequestSeq;
+    loadingPhotos = true;
+    updatePaginationUi(getFilteredPhotos().length);
+
+    if (activeTab === "favorites" && favoriteSync.hasPending()) {
+      await favoriteSync.settled();
+      if (seq !== pageRequestSeq) return;
+    }
+
+    const cursor = opts.replace ? 0 : (nextCursor ?? 0);
+    const params = new URLSearchParams();
+    params.set("tab", activeTab);
+    params.set("sort", activeSort);
+    params.set("cursor", String(cursor));
+    params.set("limit", String(pageSize));
+    if (activeTab === "favorites") {
+      const list = getActiveList();
+      if (list) params.set("listId", favoriteSync.resolveListId(list.id));
+    }
+
+    try {
+      const res = await fetch(`${apiBase}/photos?${params.toString()}`, {
+        headers: { Accept: "application/json" },
+      });
+      if (seq !== pageRequestSeq) return;
+      if (!res.ok) return;
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        photos?: ClientPhoto[];
+        totalCount?: number;
+        hasMore?: boolean;
+        nextCursor?: number | null;
+      };
+      if (seq !== pageRequestSeq || !data.ok || !Array.isArray(data.photos)) {
+        return;
+      }
+
+      const favSet = getActiveFavoriteSet();
+      if (opts.replace) {
+        state.photos = [];
+        photoMap.clear();
+        tileMap.clear();
+        tileControlsMap.clear();
+        photoGrid.innerHTML = "";
+      }
+
       const frag = document.createDocumentFragment();
-      for (const photo of state.photos) {
-        const tile = tileMap.get(photo.id);
-        if (tile) frag.appendChild(tile);
+      for (const photo of data.photos) {
+        if (photoMap.has(photo.id)) continue;
+        state.photos.push(photo);
+        photoMap.set(photo.id, photo);
+        frag.appendChild(createPhotoTile(photo, favSet));
       }
       photoGrid.appendChild(frag);
+
+      totalInActiveTab =
+        typeof data.totalCount === "number" ? data.totalCount : state.photos.length;
+      hasMorePhotos = Boolean(data.hasMore);
+      nextCursor = typeof data.nextCursor === "number" ? data.nextCursor : null;
+    } finally {
+      if (seq === pageRequestSeq) {
+        loadingPhotos = false;
+        renderGridAndCounts();
+      }
     }
+  }
+
+  function applyPhotoSort(mode: GallerySortMode, updateUrl = true): void {
+    activeSort = mode;
 
     if (sortSelect && sortSelect.value !== mode) {
       sortSelect.value = mode;
@@ -293,6 +512,22 @@ function initClientGallery(): void {
         url.searchParams.set("sort", mode);
       }
       window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+
+    if (isPaginated) {
+      void fetchPhotosPage({ replace: true });
+      return;
+    }
+
+    state.photos = sortGalleryPhotos(state.photos, mode);
+
+    if (photoGrid) {
+      const frag = document.createDocumentFragment();
+      for (const photo of state.photos) {
+        const tile = tileMap.get(photo.id);
+        if (tile) frag.appendChild(tile);
+      }
+      photoGrid.appendChild(frag);
     }
 
     renderGridAndCounts();
@@ -394,13 +629,18 @@ function initClientGallery(): void {
       if (show) visibleInActiveTab += 1;
     }
 
-    setText(countAllEl, String(mainCount));
+    setText(countAllEl, String(isPaginated ? totalMainCount : mainCount));
     setText(countFavEl, String(favSet.size));
-    setText(countHiddenEl, String(hiddenCount));
+    setText(countHiddenEl, String(isPaginated ? totalHiddenCount : hiddenCount));
 
     sceneCountEls.forEach((el) => {
       const sid = el.dataset.countScene;
-      if (sid) setText(el, String(sceneCounts.get(sid) ?? 0));
+      if (sid) {
+        const count = isPaginated
+          ? (sceneTotalCounts.get(sid) ?? 0)
+          : (sceneCounts.get(sid) ?? 0);
+        setText(el, String(count));
+      }
     });
 
     tabButtons.forEach((btn) => {
@@ -416,8 +656,8 @@ function initClientGallery(): void {
     setText(activeListTitleEl, getActiveList()?.name ?? "Favorites");
 
     if (emptyState) {
-      emptyState.hidden = visibleInActiveTab > 0;
-      if (visibleInActiveTab === 0 && emptyTitle && emptyBody) {
+      emptyState.hidden = visibleInActiveTab > 0 || loadingPhotos;
+      if (visibleInActiveTab === 0 && !loadingPhotos && emptyTitle && emptyBody) {
         if (activeTab === "favorites") {
           emptyTitle.textContent = "No favorites in this list yet";
           emptyBody.textContent =
@@ -433,6 +673,7 @@ function initClientGallery(): void {
       }
     }
 
+    updatePaginationUi(visibleInActiveTab);
     updateFavoritesSelect();
     if (lightboxPhotoId) {
       renderLightbox();
@@ -466,8 +707,9 @@ function initClientGallery(): void {
 
     if (lbFilename) lbFilename.textContent = photo.filename;
     if (lbCounter) {
+      const total = isPaginated ? Math.max(list.length, totalInActiveTab) : list.length;
       lbCounter.textContent =
-        idx >= 0 ? `${idx + 1} / ${list.length}` : "1 / 1";
+        idx >= 0 ? `${idx + 1} / ${total}` : "1 / 1";
     }
     if (lbScene) {
       lbScene.textContent = photo.sceneName ? ` · ${photo.sceneName}` : "";
@@ -517,6 +759,11 @@ function initClientGallery(): void {
       const prevIdx = (idx - 1 + list.length) % list.length;
       preloadImage(list[nextIdx]?.id);
       preloadImage(list[prevIdx]?.id);
+    }
+
+    // Auto-load next page when navigating near the end of loaded photos in a large gallery.
+    if (isPaginated && hasMorePhotos && !loadingPhotos && idx >= list.length - 5) {
+      void fetchPhotosPage({ replace: false });
     }
   }
 
@@ -949,7 +1196,25 @@ function initClientGallery(): void {
     };
     if (!data.ok || typeof data.hiddenByClient !== "boolean") return;
 
+    const wasHidden = isPhotoInHiddenTab(photo);
     photo.hiddenByClient = data.hiddenByClient;
+    const isNowHidden = isPhotoInHiddenTab(photo);
+    if (isPaginated && wasHidden !== isNowHidden) {
+      const delta = isNowHidden ? 1 : -1;
+      totalHiddenCount = Math.max(0, totalHiddenCount + delta);
+      totalMainCount = Math.max(0, totalMainCount - delta);
+      if (photo.sceneId) {
+        sceneTotalCounts.set(
+          photo.sceneId,
+          Math.max(0, (sceneTotalCounts.get(photo.sceneId) ?? 0) - delta),
+        );
+      }
+      if (activeTab === "hidden") {
+        totalInActiveTab = Math.max(0, totalInActiveTab + delta);
+      } else if (activeTab !== "favorites") {
+        totalInActiveTab = Math.max(0, totalInActiveTab - delta);
+      }
+    }
 
     // If hiding from the lightbox while in a tab that no longer contains this photo, advance smoothly.
     if (lightboxPhotoId === photoId) {
@@ -967,18 +1232,42 @@ function initClientGallery(): void {
   }
 
   // --- Event Listeners ---
+  loadMoreBtn?.addEventListener("click", () => {
+    void fetchPhotosPage({ replace: false });
+  });
+
+  if (isPaginated && gridSentinel && typeof IntersectionObserver !== "undefined") {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting) && hasMorePhotos && !loadingPhotos) {
+          void fetchPhotosPage({ replace: false });
+        }
+      },
+      { rootMargin: "480px 0px" },
+    );
+    observer.observe(gridSentinel);
+  }
+
   tabButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.filterTab;
       if (!next) return;
       activeTab = next;
-      renderGridAndCounts();
+      if (isPaginated) {
+        void fetchPhotosPage({ replace: true });
+      } else {
+        renderGridAndCounts();
+      }
     });
   });
 
   favoritesSelect?.addEventListener("change", () => {
     activeListId = favoritesSelect.value || null;
-    renderGridAndCounts();
+    if (isPaginated && activeTab === "favorites") {
+      void fetchPhotosPage({ replace: true });
+    } else {
+      renderGridAndCounts();
+    }
   });
 
   sortSelect?.addEventListener("change", () => {

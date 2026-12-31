@@ -14,6 +14,7 @@ import {
   deduplicateIds,
 } from "../../../../../lib/bulk-photos";
 import { isDemoUserEmail } from "../../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../../lib/media-cache";
 import {
   fallbackClientVisitorEmail,
   normalizeEmail,
@@ -23,7 +24,7 @@ import { requirePhotographer } from "../../../../../lib/request";
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
-  const { user, studio, db, env, bucket } = await requirePhotographer(context);
+  const { user, studio, db, env, bucket, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -146,6 +147,8 @@ export const POST: APIRoute = async (context) => {
       .where(
         and(eq(photos.galleryId, gallery.id), inArray(photos.id, matchedIds)),
       );
+
+    await invalidateGalleryMediaCache(gallery.id, kv);
 
     return Response.json({
       ok: true,

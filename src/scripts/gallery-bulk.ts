@@ -6,6 +6,36 @@ import {
   type ThumbnailFitMode,
 } from "../lib/photo-orientation";
 
+type EditorPhotoPageItem = {
+  id: string;
+  sceneId: string | null;
+  sceneName: string | null;
+  filename: string;
+  width: number;
+  height: number;
+  fullBytesLabel: string;
+  takenAtLabel: string | null;
+  altText: string;
+  hiddenByPhotographer: boolean;
+  hiddenByClient: boolean;
+  isCover: boolean;
+  orientation: "portrait" | "landscape" | "square";
+  orientationLabel: string;
+  favListNames: string[];
+};
+
+const HEART_FILLED_SVG =
+  '<svg class="size-3" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
+
+const ORIENTATION_SVGS: Record<"portrait" | "landscape" | "square", string> = {
+  portrait:
+    '<svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2"/></svg>',
+  landscape:
+    '<svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/></svg>',
+  square:
+    '<svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>',
+};
+
 function initGalleryBulkActions(): void {
   const rootEl = document.querySelector<HTMLElement>("[data-gallery-bulk-root]");
   if (!rootEl) return;
@@ -14,12 +44,22 @@ function initGalleryBulkActions(): void {
   const galleryId = root.dataset.galleryId;
   const isDemo = root.dataset.isDemo === "1";
   const sectionSingular = root.dataset.sectionSingular || "Folder";
+  const isPaginated = root.dataset.paginated === "1";
+  const activeScene = root.dataset.activeScene || "all";
+  const activeSort = root.dataset.activeSort || "default";
+  const pageSize = Number.parseInt(root.dataset.pageSize || "60", 10) || 60;
+  let totalCount = Number.parseInt(root.dataset.totalCount || "0", 10) || 0;
+  let nextCursor: number | null =
+    root.dataset.nextCursor && /^\d+$/.test(root.dataset.nextCursor)
+      ? Number.parseInt(root.dataset.nextCursor, 10)
+      : null;
+  let returnToValue =
+    root.dataset.returnTo || `${window.location.pathname}${window.location.search}`;
   if (!galleryId) return;
 
-  const cards = Array.from(root.querySelectorAll<HTMLElement>("[data-photo-card]"));
-  if (cards.length === 0) return;
-
   const photoGrid = root.querySelector<HTMLElement>("[data-photo-grid]");
+  if (!photoGrid) return;
+
   const orientationButtons = Array.from(
     root.querySelectorAll<HTMLButtonElement>("[data-orientation-filter]"),
   );
@@ -36,6 +76,14 @@ function initGalleryBulkActions(): void {
   const sceneLinks = Array.from(
     root.querySelectorAll<HTMLAnchorElement>("[data-scene-filter-link]"),
   );
+  const paginationWrap = root.querySelector<HTMLElement>("[data-editor-pagination]");
+  const paginationStatus = root.querySelector<HTMLElement>(
+    "[data-editor-pagination-status]",
+  );
+  const loadMoreBtn = root.querySelector<HTMLButtonElement>(
+    "[data-editor-load-more]",
+  );
+  const sentinel = root.querySelector<HTMLElement>("[data-editor-sentinel]");
 
   const bulkBar = root.querySelector<HTMLElement>("[data-bulk-bar]");
   const countEl = root.querySelector<HTMLElement>("[data-bulk-count]");
@@ -56,13 +104,19 @@ function initGalleryBulkActions(): void {
   const errorEl = root.querySelector<HTMLElement>("[data-bulk-error]");
 
   const cardById = new Map<string, HTMLElement>();
-  const orderedIds: string[] = [];
-  for (const card of cards) {
-    const id = card.dataset.photoId;
-    if (!id) continue;
-    cardById.set(id, card);
-    orderedIds.push(id);
+  let orderedIds: string[] = [];
+
+  function registerExistingCards(): void {
+    cardById.clear();
+    orderedIds = [];
+    for (const card of photoGrid!.querySelectorAll<HTMLElement>("[data-photo-card]")) {
+      const id = card.dataset.photoId;
+      if (!id) continue;
+      cardById.set(id, card);
+      orderedIds.push(id);
+    }
   }
+  registerExistingCards();
 
   let activeOrientation: PhotoOrientationFilter = normalizeOrientationFilter(
     root.dataset.initialOrientation,
@@ -70,6 +124,8 @@ function initGalleryBulkActions(): void {
   const selected = new Set<string>();
   let lastToggledId: string | null = null;
   let busy = false;
+  let loadingMore = false;
+  let pageRequestSeq = 0;
 
   function getVisibleOrderedIds(): string[] {
     return orderedIds.filter((id) => {
@@ -109,6 +165,23 @@ function initGalleryBulkActions(): void {
     }
   }
 
+  function syncPaginationUi(): void {
+    if (!paginationWrap) return;
+    const loadedCount = getVisibleOrderedIds().length;
+    const hasMore = isPaginated && nextCursor !== null;
+    paginationWrap.hidden = !hasMore && !loadingMore;
+    if (paginationStatus) {
+      const displayTotal = Math.max(loadedCount, totalCount);
+      paginationStatus.textContent = loadingMore
+        ? `Loading photos… (${loadedCount.toLocaleString()} of ${displayTotal.toLocaleString()})`
+        : `Showing ${loadedCount.toLocaleString()} of ${displayTotal.toLocaleString()} photos`;
+    }
+    if (loadMoreBtn) {
+      loadMoreBtn.disabled = loadingMore;
+      loadMoreBtn.textContent = loadingMore ? "Loading…" : "Load more photos";
+    }
+  }
+
   function syncToolbar(): void {
     const visibleIds = getVisibleOrderedIds();
     const count = selected.size;
@@ -135,6 +208,252 @@ function initGalleryBulkActions(): void {
     if (clearBtn) clearBtn.disabled = busy || count === 0;
     if (sceneSelect) sceneSelect.disabled = busy || isDemo;
     if (listSelect) listSelect.disabled = busy || isDemo;
+
+    syncPaginationUi();
+  }
+
+  function buildPhotoActionForm(
+    photoId: string,
+    action: string,
+    buttonText: string,
+    buttonClass: string,
+  ): HTMLFormElement {
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = `/api/galleries/${encodeURIComponent(galleryId!)}/photos/${encodeURIComponent(photoId)}`;
+
+    const actionInput = document.createElement("input");
+    actionInput.type = "hidden";
+    actionInput.name = "action";
+    actionInput.value = action;
+    form.appendChild(actionInput);
+
+    const returnInput = document.createElement("input");
+    returnInput.type = "hidden";
+    returnInput.name = "returnTo";
+    returnInput.value = returnToValue;
+    form.appendChild(returnInput);
+
+    const btn = document.createElement("button");
+    btn.type = "submit";
+    btn.className = buttonClass;
+    btn.disabled = isDemo;
+    btn.textContent = buttonText;
+    form.appendChild(btn);
+
+    return form;
+  }
+
+  function createEditorPhotoCard(photo: EditorPhotoPageItem): HTMLElement {
+    const card = document.createElement("div");
+    card.dataset.photoCard = "";
+    card.dataset.photoId = photo.id;
+    card.dataset.orientation = photo.orientation;
+    card.dataset.isCover = photo.isCover ? "1" : "0";
+    card.className = [
+      "overflow-hidden rounded-xl border bg-white transition",
+      photo.isCover
+        ? "border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/25"
+        : "border-[var(--color-line)]",
+      photo.hiddenByPhotographer ? "opacity-55" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const selectArea = document.createElement("div");
+    selectArea.dataset.photoSelectArea = "";
+    selectArea.title = `${photo.filename} · ${photo.orientationLabel} (${photo.width}×${photo.height})`;
+    selectArea.className = "editor-photo-frame aspect-[4/3] cursor-pointer select-none";
+
+    const stage = document.createElement("div");
+    stage.className = "editor-photo-stage";
+    const img = document.createElement("img");
+    img.src = `/media/${encodeURIComponent(galleryId!)}/${encodeURIComponent(photo.id)}/thumb`;
+    img.alt = photo.altText;
+    img.loading = "lazy";
+    img.draggable = false;
+    stage.appendChild(img);
+    selectArea.appendChild(stage);
+
+    const checkboxLabel = document.createElement("label");
+    checkboxLabel.dataset.photoCheckboxLabel = "";
+    checkboxLabel.title = "Select photo";
+    checkboxLabel.className =
+      "absolute left-2 top-2 flex size-6 cursor-pointer items-center justify-center rounded-md bg-white/90 shadow-sm ring-1 ring-black/15 backdrop-blur-xs transition hover:bg-white";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.dataset.photoCheckbox = "";
+    checkbox.setAttribute("aria-label", `Select ${photo.filename}`);
+    checkbox.className = "size-4 cursor-pointer rounded";
+    checkboxLabel.appendChild(checkbox);
+    selectArea.appendChild(checkboxLabel);
+
+    const topRight = document.createElement("div");
+    topRight.className =
+      "pointer-events-none absolute right-2 top-2 flex flex-wrap items-center justify-end gap-1";
+    if (photo.favListNames.length > 0) {
+      const favBadge = document.createElement("span");
+      favBadge.className =
+        "inline-flex items-center gap-1 rounded-full bg-rose-600/90 px-2 py-0.5 text-[11px] font-semibold text-white shadow-xs";
+      favBadge.title = `Favorited in: ${photo.favListNames.join(", ")}`;
+      favBadge.innerHTML = HEART_FILLED_SVG;
+      topRight.appendChild(favBadge);
+    }
+    if (photo.hiddenByPhotographer || photo.hiddenByClient) {
+      const hiddenBadge = document.createElement("span");
+      hiddenBadge.className =
+        "rounded-full bg-stone-900/80 px-2 py-0.5 text-[11px] font-semibold text-white";
+      hiddenBadge.textContent = photo.hiddenByPhotographer
+        ? "Hidden (Admin)"
+        : "Hidden (Client)";
+      topRight.appendChild(hiddenBadge);
+    }
+    selectArea.appendChild(topRight);
+
+    if (photo.isCover) {
+      const coverBadge = document.createElement("span");
+      coverBadge.className =
+        "pointer-events-none absolute bottom-2 left-2 rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-[11px] font-semibold text-white shadow-xs";
+      coverBadge.textContent = "Cover";
+      selectArea.appendChild(coverBadge);
+    }
+
+    const orientBadge = document.createElement("span");
+    orientBadge.className =
+      "pointer-events-none absolute bottom-2 right-2 inline-flex items-center justify-center rounded-md bg-stone-900/65 p-1 text-white/95 shadow-xs backdrop-blur-[2px]";
+    orientBadge.innerHTML = `${ORIENTATION_SVGS[photo.orientation]}<span class="sr-only">${photo.orientationLabel}</span>`;
+    selectArea.appendChild(orientBadge);
+
+    card.appendChild(selectArea);
+
+    const body = document.createElement("div");
+    body.className = "p-2.5";
+
+    const nameEl = document.createElement("p");
+    nameEl.className = "truncate text-xs font-semibold";
+    nameEl.title = photo.filename;
+    nameEl.textContent = photo.filename;
+    body.appendChild(nameEl);
+
+    const metaParts = [`${photo.width}×${photo.height}`, photo.fullBytesLabel];
+    if (photo.takenAtLabel) metaParts.push(photo.takenAtLabel);
+    if (activeScene === "all" && photo.sceneName) metaParts.push(photo.sceneName);
+
+    const metaEl = document.createElement("p");
+    metaEl.className = "truncate text-[11px] text-[var(--color-ink-muted)]";
+    metaEl.title = `${photo.orientationLabel} · ${photo.width}×${photo.height}`;
+    metaEl.textContent = metaParts.join(" · ");
+    body.appendChild(metaEl);
+
+    const actions = document.createElement("div");
+    actions.className = "mt-2 flex flex-wrap gap-1.5";
+    if (!photo.isCover) {
+      actions.appendChild(
+        buildPhotoActionForm(
+          photo.id,
+          "set_cover",
+          "Set cover",
+          "rounded border border-[var(--color-line)] px-2 py-0.5 text-[11px] font-semibold hover:border-[var(--color-accent)]",
+        ),
+      );
+    }
+    actions.appendChild(
+      buildPhotoActionForm(
+        photo.id,
+        "toggle_hide",
+        photo.hiddenByPhotographer ? "Unhide" : "Hide",
+        "rounded border border-[var(--color-line)] px-2 py-0.5 text-[11px] font-semibold hover:border-stone-500",
+      ),
+    );
+    actions.appendChild(
+      buildPhotoActionForm(
+        photo.id,
+        "delete",
+        "Delete",
+        "rounded border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50",
+      ),
+    );
+    body.appendChild(actions);
+
+    card.appendChild(body);
+    return card;
+  }
+
+  async function fetchEditorPhotosPage(opts: { replace: boolean }): Promise<void> {
+    if (!isPaginated) return;
+    if (!opts.replace && (loadingMore || nextCursor === null)) return;
+
+    const seq = ++pageRequestSeq;
+    loadingMore = true;
+    syncPaginationUi();
+
+    const cursor = opts.replace ? 0 : (nextCursor ?? 0);
+    const params = new URLSearchParams();
+    if (activeScene !== "all") params.set("scene", activeScene);
+    if (activeSort !== "default") params.set("sort", activeSort);
+    if (activeOrientation !== "all") params.set("orientation", activeOrientation);
+    params.set("cursor", String(cursor));
+    params.set("limit", String(pageSize));
+
+    try {
+      const res = await fetch(
+        `/api/galleries/${encodeURIComponent(galleryId!)}/photos?${params.toString()}`,
+        { headers: { Accept: "application/json" } },
+      );
+      if (seq !== pageRequestSeq || !res.ok) return;
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        photos?: EditorPhotoPageItem[];
+        totalCount?: number;
+        hasMore?: boolean;
+        nextCursor?: number | null;
+      };
+      if (seq !== pageRequestSeq || !data.ok || !Array.isArray(data.photos)) {
+        return;
+      }
+
+      if (opts.replace) {
+        photoGrid!.innerHTML = "";
+        cardById.clear();
+        orderedIds = [];
+        selected.clear();
+        lastToggledId = null;
+      }
+
+      const frag = document.createDocumentFragment();
+      for (const item of data.photos) {
+        if (cardById.has(item.id)) continue;
+        const card = createEditorPhotoCard(item);
+        cardById.set(item.id, card);
+        orderedIds.push(item.id);
+        frag.appendChild(card);
+      }
+      photoGrid!.appendChild(frag);
+
+      totalCount =
+        typeof data.totalCount === "number" ? data.totalCount : orderedIds.length;
+      nextCursor =
+        data.hasMore && typeof data.nextCursor === "number"
+          ? data.nextCursor
+          : null;
+
+      const visibleCount = getVisibleOrderedIds().length;
+      if (orientationEmpty) {
+        orientationEmpty.hidden = visibleCount > 0;
+      }
+      if (orientationEmptyText) {
+        orientationEmptyText.textContent =
+          activeOrientation === "all"
+            ? "No photos in this view."
+            : `No ${activeOrientation} photos in this view.`;
+      }
+    } finally {
+      if (seq === pageRequestSeq) {
+        loadingMore = false;
+        syncToolbar();
+      }
+    }
   }
 
   function applyThumbFit(mode: ThumbnailFitMode, persist = true): void {
@@ -176,6 +495,41 @@ function initGalleryBulkActions(): void {
       btn.classList.toggle("hover:text-[var(--color-ink)]", !active);
     }
 
+    if (syncUrl) {
+      const url = new URL(window.location.href);
+      if (next === "all") {
+        url.searchParams.delete("orientation");
+      } else {
+        url.searchParams.set("orientation", next);
+      }
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+
+      returnToValue = url.pathname + url.search;
+      for (const input of root.querySelectorAll<HTMLInputElement>(
+        'input[name="returnTo"]',
+      )) {
+        input.value = returnToValue;
+      }
+
+      const currentSort = url.searchParams.get("sort");
+      for (const link of sceneLinks) {
+        const sceneVal = link.dataset.sceneFilterLink || "all";
+        const nextParams = new URLSearchParams();
+        if (sceneVal !== "all") nextParams.set("scene", sceneVal);
+        if (currentSort) nextParams.set("sort", currentSort);
+        if (next !== "all") nextParams.set("orientation", next);
+        const qs = nextParams.toString();
+        link.href = qs
+          ? `/app/galleries/${galleryId}?${qs}`
+          : `/app/galleries/${galleryId}`;
+      }
+    }
+
+    if (isPaginated && syncUrl) {
+      void fetchEditorPhotosPage({ replace: true });
+      return;
+    }
+
     let visibleCount = 0;
     for (const id of orderedIds) {
       const card = cardById.get(id);
@@ -201,36 +555,6 @@ function initGalleryBulkActions(): void {
         next === "all"
           ? "No photos in this view."
           : `No ${next} photos in this view.`;
-    }
-
-    if (syncUrl) {
-      const url = new URL(window.location.href);
-      if (next === "all") {
-        url.searchParams.delete("orientation");
-      } else {
-        url.searchParams.set("orientation", next);
-      }
-      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-
-      const currentPathWithQuery = url.pathname + url.search;
-      for (const input of root.querySelectorAll<HTMLInputElement>(
-        'input[name="returnTo"]',
-      )) {
-        input.value = currentPathWithQuery;
-      }
-
-      const currentSort = url.searchParams.get("sort");
-      for (const link of sceneLinks) {
-        const sceneVal = link.dataset.sceneFilterLink || "all";
-        const nextParams = new URLSearchParams();
-        if (sceneVal !== "all") nextParams.set("scene", sceneVal);
-        if (currentSort) nextParams.set("sort", currentSort);
-        if (next !== "all") nextParams.set("orientation", next);
-        const qs = nextParams.toString();
-        link.href = qs
-          ? `/app/galleries/${galleryId}?${qs}`
-          : `/app/galleries/${galleryId}`;
-      }
     }
 
     syncToolbar();
@@ -276,25 +600,52 @@ function initGalleryBulkActions(): void {
     syncToolbar();
   }
 
-  for (const card of cards) {
-    const photoId = card.dataset.photoId;
-    if (!photoId) continue;
-    const checkbox = card.querySelector<HTMLInputElement>("[data-photo-checkbox]");
-    const selectArea = card.querySelector<HTMLElement>("[data-photo-select-area]");
+  // Delegated click handler so dynamically paginated cards work identically.
+  photoGrid.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
 
-    checkbox?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleSelectionById(photoId, (e as MouseEvent).shiftKey, checkbox.checked);
-    });
-
-    selectArea?.addEventListener("click", (e) => {
-      // Ignore clicks on the checkbox itself (handled above).
-      if ((e.target as HTMLElement | null)?.closest("[data-photo-checkbox-label]")) {
-        return;
+    const checkbox = target.closest<HTMLInputElement>("[data-photo-checkbox]");
+    if (checkbox) {
+      event.stopPropagation();
+      const card = checkbox.closest<HTMLElement>("[data-photo-card]");
+      const photoId = card?.dataset.photoId;
+      if (photoId) {
+        toggleSelectionById(photoId, (event as MouseEvent).shiftKey, checkbox.checked);
       }
-      e.preventDefault();
-      toggleSelectionById(photoId, (e as MouseEvent).shiftKey);
-    });
+      return;
+    }
+
+    const selectArea = target.closest<HTMLElement>("[data-photo-select-area]");
+    if (selectArea) {
+      if (target.closest("[data-photo-checkbox-label]")) return;
+      const card = selectArea.closest<HTMLElement>("[data-photo-card]");
+      const photoId = card?.dataset.photoId;
+      if (photoId) {
+        event.preventDefault();
+        toggleSelectionById(photoId, (event as MouseEvent).shiftKey);
+      }
+    }
+  });
+
+  loadMoreBtn?.addEventListener("click", () => {
+    void fetchEditorPhotosPage({ replace: false });
+  });
+
+  if (isPaginated && sentinel && typeof IntersectionObserver !== "undefined") {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (
+          entries.some((entry) => entry.isIntersecting) &&
+          nextCursor !== null &&
+          !loadingMore
+        ) {
+          void fetchEditorPhotosPage({ replace: false });
+        }
+      },
+      { rootMargin: "480px 0px" },
+    );
+    observer.observe(sentinel);
   }
 
   for (const btn of orientationButtons) {

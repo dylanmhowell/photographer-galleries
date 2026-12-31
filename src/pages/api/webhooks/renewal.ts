@@ -6,6 +6,7 @@ import {
   restoreAndExtendGallery,
   verifyBearerSecret,
 } from "../../../lib/archival";
+import { invalidateGalleryMediaCache } from "../../../lib/media-cache";
 import { getAppContext } from "../../../lib/request";
 
 /**
@@ -17,7 +18,7 @@ import { getAppContext } from "../../../lib/request";
  * clears archival & reminder timestamps, and restores R2 objects from `STANDARD_IA` to `STANDARD`.
  */
 export const POST: APIRoute = async (context) => {
-  const { db, env } = await getAppContext(context);
+  const { db, env, kv } = await getAppContext(context);
 
   const auth = await verifyBearerSecret(
     context.request,
@@ -84,6 +85,8 @@ export const POST: APIRoute = async (context) => {
     extendMonths,
     restoreStorage,
   });
+
+  await invalidateGalleryMediaCache(gallery.id, kv);
 
   return Response.json(
     {

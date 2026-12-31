@@ -11,7 +11,7 @@ import {
   readEnv,
   type AppEnv,
 } from "./env";
-import type { RateLimitKvLike } from "./security";
+import type { MediaCacheKvLike } from "./media-cache";
 import { ensureStudioForUser } from "./studio";
 
 type Ctx = APIContext | AstroGlobal;
@@ -40,7 +40,7 @@ export type R2BucketLike = {
 };
 
 type CloudflareRuntimeEnv = Partial<AppEnv> & {
-  SESSION?: RateLimitKvLike;
+  SESSION?: MediaCacheKvLike;
   GALLERIES_BUCKET?: R2BucketLike;
 };
 
@@ -67,7 +67,7 @@ export async function getAppContext(_ctx: Ctx) {
   const cfEnv = await getCloudflareRuntimeEnv();
   const env = readEnv(cfEnv);
   const db = createDb(getDatabaseUrl(env));
-  const kv: RateLimitKvLike | null =
+  const kv: MediaCacheKvLike | null =
     cfEnv.SESSION &&
     typeof cfEnv.SESSION.get === "function" &&
     typeof cfEnv.SESSION.put === "function"

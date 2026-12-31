@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { galleries } from "../../../../db/schema";
 import { isDemoUserEmail } from "../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../lib/media-cache";
 import { requirePhotographer } from "../../../../lib/request";
 import { hashSecret } from "../../../../lib/security";
 
@@ -36,7 +37,7 @@ const updateGallerySchema = z.object({
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
-  const { user, studio, db, env } = await requirePhotographer(context);
+  const { user, studio, db, env, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return context.redirect("/login");
   }
@@ -148,6 +149,8 @@ export const POST: APIRoute = async (context) => {
       updatedAt: now,
     })
     .where(eq(galleries.id, existing.id));
+
+  await invalidateGalleryMediaCache(existing.id, kv);
 
   return context.redirect(`/app/galleries/${galleryId}?notice=gallery_saved`);
 };

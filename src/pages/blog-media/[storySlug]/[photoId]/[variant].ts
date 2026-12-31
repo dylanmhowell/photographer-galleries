@@ -5,24 +5,9 @@ import {
   canServeBlogMedia,
   isBlogMediaVariant,
 } from "../../../../lib/blog-stories";
+import { etagMatches, formatStrongEtag } from "../../../../lib/http-etag";
 import { photoObjectKey, photoVariantContentType } from "../../../../lib/r2";
 import { getAppContext, requirePhotographer } from "../../../../lib/request";
-
-function formatStrongEtag(etag: string | undefined): string | null {
-  if (!etag) return null;
-  const cleaned = etag.trim().replace(/^W\//, "").replace(/^"+|"+$/g, "");
-  return cleaned ? `"${cleaned}"` : null;
-}
-
-function etagMatches(ifNoneMatch: string | null, etag: string | null): boolean {
-  if (!ifNoneMatch || !etag) return false;
-  if (ifNoneMatch.trim() === "*") return true;
-  const target = etag.replace(/^W\//, "");
-  return ifNoneMatch
-    .split(",")
-    .map((part) => part.trim().replace(/^W\//, ""))
-    .includes(target);
-}
 
 function notFoundResponse(): Response {
   return new Response("Not found", {

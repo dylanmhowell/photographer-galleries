@@ -15,6 +15,7 @@ import {
   parseGallerySortMode,
   sortGalleryPhotos,
 } from "../../lib/gallery-order";
+import { DEFAULT_GALLERY_PAGE_SIZE, slicePage } from "../../lib/grid-pagination";
 import {
   canRoleViewPhoto,
   clientPreAuthCookieName,
@@ -152,6 +153,10 @@ const initialSort = parseGallerySortMode(Astro.url.searchParams.get("sort"));
 
 let galleryScenes: Array<{ id: string; name: string; count: number }> = [];
 let clientPhotos: ClientPhoto[] = [];
+let initialGridPhotos: ClientPhoto[] = [];
+let initialHasMore = false;
+let initialNextCursor: number | null = null;
+let isPaginatedGallery = false;
 let favoriteListsData: ClientFavoriteList[] = [];
 let coverPhoto: ClientPhoto | null = null;
 let mainVisibleCount = 0;
@@ -217,6 +222,17 @@ if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
   const nonHiddenPhotos = clientPhotos.filter(
     (p) => !p.hiddenByClient && !p.hiddenByPhotographer,
   );
+  isPaginatedGallery = clientPhotos.length > DEFAULT_GALLERY_PAGE_SIZE;
+  if (isPaginatedGallery) {
+    const firstPage = slicePage(nonHiddenPhotos, 0, DEFAULT_GALLERY_PAGE_SIZE);
+    initialGridPhotos = firstPage.items;
+    initialHasMore = firstPage.hasMore;
+    initialNextCursor = firstPage.nextCursor;
+  } else {
+    initialGridPhotos = clientPhotos;
+    initialHasMore = false;
+    initialNextCursor = null;
+  }
   coverPhoto =
     (gallery.coverPhotoId
       ? nonHiddenPhotos.find((p) => p.id === gallery.coverPhotoId)
@@ -338,8 +354,17 @@ const clientStateJson =
         },
         initialSort,
         scenes: galleryScenes,
-        photos: clientPhotos,
+        photos: initialGridPhotos,
         favoriteLists: favoriteListsData,
+        pagination: {
+          enabled: isPaginatedGallery,
+          pageSize: DEFAULT_GALLERY_PAGE_SIZE,
+          totalMainCount: mainVisibleCount,
+          totalHiddenCount: hiddenCount,
+          totalInActiveTab: mainVisibleCount,
+          hasMore: initialHasMore,
+          nextCursor: initialNextCursor,
+        },
       })
     : null;
 
@@ -1212,7 +1237,7 @@ const instagramUrl = studio.instagramHandle
         </div>
 
         <div class="gallery-justified" data-photo-grid>
-          {clientPhotos.map((photo) => {
+          {initialGridPhotos.map((photo) => {
             const ar = Number((photo.width / photo.height).toFixed(4));
             const isHiddenInitially = photo.hiddenByClient || photo.hiddenByPhotographer;
             const isFav = activeInitialFavorites.has(photo.id);
@@ -1314,6 +1339,24 @@ const instagramUrl = studio.instagramHandle
               </figure>
             );
           })}
+        </div>
+
+        <div
+          data-grid-pagination
+          hidden={!initialHasMore}
+          class="mt-8 flex flex-col items-center gap-3 text-center"
+        >
+          <p class="text-xs text-[var(--color-ink-muted)]" data-grid-pagination-status>
+            Showing {initialGridPhotos.length.toLocaleString()} of {mainVisibleCount.toLocaleString()} photos
+          </p>
+          <button
+            type="button"
+            data-grid-load-more
+            class="btn btn-secondary text-sm"
+          >
+            Load more photos
+          </button>
+          <div data-grid-sentinel class="h-1 w-full" aria-hidden="true"></div>
         </div>
       </main>
 

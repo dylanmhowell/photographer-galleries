@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { galleries, photos } from "../../../../../db/schema";
 import { isDemoUserEmail } from "../../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../../lib/media-cache";
 import { normalizeOriginalImageContentType } from "../../../../../lib/r2";
 import { requirePhotographer } from "../../../../../lib/request";
 
@@ -31,7 +32,7 @@ const completeSchema = z.object({
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
-  const { user, studio, db, env } = await requirePhotographer(context);
+  const { user, studio, db, env, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
@@ -106,6 +107,8 @@ export const POST: APIRoute = async (context) => {
       .set({ coverPhotoId: rows[0].id, updatedAt: new Date() })
       .where(eq(galleries.id, gallery.id));
   }
+
+  await invalidateGalleryMediaCache(gallery.id, kv);
 
   return Response.json({ ok: true, count: rows.length });
 };

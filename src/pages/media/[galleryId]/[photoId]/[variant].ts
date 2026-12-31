@@ -1,28 +1,42 @@
 import type { APIRoute } from "astro";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { galleries, photos } from "../../../../db/schema";
+import { hasAuthSessionCookie } from "../../../../lib/auth";
+import { previewGuestCookieName } from "../../../../lib/gallery-access";
 import { recordVisitorDownload } from "../../../../lib/gallery-download";
 import {
   canAccessGalleryMedia,
   gallerySessionCookieName,
   verifyGallerySessionToken,
 } from "../../../../lib/gallery-session";
-import { previewGuestCookieName } from "../../../../lib/gallery-access";
+import { etagMatches, formatStrongEtag } from "../../../../lib/http-etag";
+import {
+  buildPrivateMediaCacheControl,
+  checkMediaRateLimit,
+  getCachedAdminStudioId,
+  getCachedGalleryMediaBundle,
+  type CachedGalleryMediaBundle,
+  type CachedPhotoMediaMeta,
+} from "../../../../lib/media-cache";
 import {
   photoObjectKey,
   photoVariantContentType,
   type PhotoVariant,
 } from "../../../../lib/r2";
-import { hasAuthSessionCookie } from "../../../../lib/auth";
 import { getAppContext, requirePhotographer } from "../../../../lib/request";
+import { getClientIp, sha256Hex } from "../../../../lib/security";
 
 const VALID_VARIANTS = new Set<PhotoVariant>(["thumb", "web", "full"]);
 
 /**
  * Private-by-default R2 media proxy.
- * Enforces Admin, Client, or Guest session authorization before streaming bytes from R2.
+ * Enforces rate limits, cached gallery/photo authorization, and conditional ETag (`304`)
+ * before streaming bytes from R2.
  */
-export const GET: APIRoute = async (context) => {
+async function handleMediaRequest(
+  context: Parameters<APIRoute>[0],
+  method: "GET" | "HEAD",
+): Promise<Response> {
   const galleryId = context.params.galleryId?.trim();
   const photoId = context.params.photoId?.trim();
   const rawVariant = context.params.variant?.trim() as PhotoVariant | undefined;
@@ -31,56 +45,136 @@ export const GET: APIRoute = async (context) => {
     return new Response("Not found", { status: 404 });
   }
 
-  const { db, env, bucket } = await getAppContext(context);
+  const { db, env, bucket, kv } = await getAppContext(context);
   if (!bucket) {
     return new Response("Media bucket unavailable", { status: 503 });
   }
 
-  const gallery = await db.query.galleries.findFirst({
-    where: eq(galleries.id, galleryId),
+  const isDownload = context.url.searchParams.get("download") === "1";
+  const ip = getClientIp(context.request);
+  const rate = await checkMediaRateLimit({
+    kv,
+    galleryId,
+    ip,
+    variant: rawVariant,
+    isDownload,
   });
-  if (!gallery) {
+  if (!rate.allowed) {
+    return new Response("Too many requests", {
+      status: 429,
+      headers: {
+        "Cache-Control": "private, no-store",
+        "Retry-After": String(rate.retryAfterSeconds),
+      },
+    });
+  }
+
+  const bundle = await getCachedGalleryMediaBundle(
+    galleryId,
+    kv,
+    async (): Promise<CachedGalleryMediaBundle | null> => {
+      const gallery = await db.query.galleries.findFirst({
+        where: eq(galleries.id, galleryId),
+        columns: {
+          id: true,
+          studioId: true,
+          status: true,
+          privacyMode: true,
+          requireGuestEmail: true,
+          allowWebDownload: true,
+          allowFullResDownload: true,
+          downloadPinHash: true,
+        },
+      });
+      if (!gallery) return null;
+
+      const photoRows = await db
+        .select({
+          id: photos.id,
+          r2KeyPrefix: photos.r2KeyPrefix,
+          mimeType: photos.mimeType,
+          filename: photos.filename,
+          hiddenByPhotographer: photos.hiddenByPhotographer,
+          hiddenByClient: photos.hiddenByClient,
+        })
+        .from(photos)
+        .where(eq(photos.galleryId, gallery.id));
+
+      const photosById: Record<string, CachedPhotoMediaMeta> = {};
+      for (const row of photoRows) {
+        photosById[row.id] = row;
+      }
+
+      return {
+        policy: {
+          id: gallery.id,
+          studioId: gallery.studioId,
+          status: gallery.status,
+          privacyMode: gallery.privacyMode,
+          requireGuestEmail: gallery.requireGuestEmail,
+          allowWebDownload: gallery.allowWebDownload,
+          allowFullResDownload: gallery.allowFullResDownload,
+          hasDownloadPin: Boolean(gallery.downloadPinHash),
+        },
+        photosById,
+      };
+    },
+  );
+
+  if (!bundle) {
     return new Response("Not found", { status: 404 });
   }
 
-  // Check Admin ownership first; otherwise verify signed gallery session cookie.
-  // Skip Neon Auth when the request has no studio session cookie, except in
-  // local `astro dev` where LOCAL_DEV_BYPASS_AUTH can authenticate without one.
+  const { policy } = bundle;
+
+  // Check Admin ownership (cached per auth cookie hash in-isolate to avoid hitting Neon Auth per thumb).
   let isAdmin = false;
   let isStudioOwner = false;
+  const rawCookieHeader = context.request.headers.get("cookie") ?? "";
   const maybeAdminRequest =
-    Boolean(import.meta.env.DEV) ||
-    hasAuthSessionCookie(context.request.headers.get("cookie"));
+    Boolean(import.meta.env.DEV) || hasAuthSessionCookie(rawCookieHeader);
+
   if (maybeAdminRequest) {
-    try {
-      const auth = await requirePhotographer(context);
-      if (auth.studio && auth.studio.id === gallery.studioId) {
-        isStudioOwner = true;
-        isAdmin = true;
-      }
-    } catch {
-      isStudioOwner = false;
+    const adminCacheKey = rawCookieHeader
+      ? await sha256Hex(`admin:${rawCookieHeader}`)
+      : "dev-bypass";
+    const ownerStudioId = await getCachedAdminStudioId(
+      adminCacheKey,
+      async () => {
+        try {
+          const auth = await requirePhotographer(context);
+          return auth.studio?.id ?? null;
+        } catch {
+          return null;
+        }
+      },
+    );
+    if (ownerStudioId && ownerStudioId === policy.studioId) {
+      isStudioOwner = true;
+      isAdmin = true;
     }
   }
 
   // During guest preview, the owning photographer is treated as a guest.
   const previewAsGuest =
     isStudioOwner &&
-    context.cookies.get(previewGuestCookieName(gallery.id))?.value === "1";
+    context.cookies.get(previewGuestCookieName(policy.id))?.value === "1";
   isAdmin = isStudioOwner && !previewAsGuest;
 
-  const cookieToken = context.cookies.get(gallerySessionCookieName(gallery.id))?.value;
+  const cookieToken = context.cookies.get(
+    gallerySessionCookieName(policy.id),
+  )?.value;
   const session = await verifyGallerySessionToken(
     cookieToken,
-    gallery.id,
+    policy.id,
     env.GALLERY_SESSION_SECRET,
   );
 
   const allowed = canAccessGalleryMedia({
     isAdmin,
-    galleryStatus: gallery.status,
-    privacyMode: gallery.privacyMode,
-    requireGuestEmail: gallery.requireGuestEmail,
+    galleryStatus: policy.status,
+    privacyMode: policy.privacyMode,
+    requireGuestEmail: policy.requireGuestEmail,
     session,
   });
   if (!allowed) {
@@ -90,9 +184,7 @@ export const GET: APIRoute = async (context) => {
     });
   }
 
-  const photo = await db.query.photos.findFirst({
-    where: and(eq(photos.id, photoId), eq(photos.galleryId, gallery.id)),
-  });
+  const photo = bundle.photosById[photoId];
   if (!photo) {
     return new Response("Not found", { status: 404 });
   }
@@ -106,26 +198,70 @@ export const GET: APIRoute = async (context) => {
       return new Response("Not found", { status: 404 });
     }
     if (rawVariant === "full") {
-      if (!gallery.allowFullResDownload) {
-        return new Response("Full-resolution downloads disabled", { status: 403 });
+      if (!policy.allowFullResDownload) {
+        return new Response("Full-resolution downloads disabled", {
+          status: 403,
+        });
       }
-      if (gallery.downloadPinHash && session?.role !== "client" && !session?.pinVerified) {
+      if (
+        policy.hasDownloadPin &&
+        session?.role !== "client" &&
+        !session?.pinVerified
+      ) {
         return new Response("Download PIN required", { status: 403 });
       }
     }
-    if (rawVariant === "web" && context.url.searchParams.get("download") === "1") {
-      if (!gallery.allowWebDownload) {
+    if (rawVariant === "web" && isDownload) {
+      if (!policy.allowWebDownload) {
         return new Response("Web downloads disabled", { status: 403 });
       }
     }
   }
 
   const objectKey = photoObjectKey(photo.r2KeyPrefix, rawVariant);
+  const cacheControl = buildPrivateMediaCacheControl({
+    privacyMode: policy.privacyMode,
+    requireGuestEmail: policy.requireGuestEmail,
+    isDownload,
+    variant: rawVariant,
+  });
+  const ifNoneMatch = !isDownload
+    ? context.request.headers.get("if-none-match")
+    : null;
+
+  // Fast path: HEAD requests or conditional GETs with If-None-Match check R2 metadata first
+  // so 304 Not Modified responses stream zero body bytes.
+  if (method === "HEAD" || ifNoneMatch) {
+    const head = await bucket.head(objectKey);
+    if (!head) {
+      return new Response("Asset missing", { status: 404 });
+    }
+    const etag = formatStrongEtag(head.etag);
+    const headers = new Headers();
+    headers.set(
+      "Content-Type",
+      photoVariantContentType(rawVariant, photo.mimeType),
+    );
+    headers.set("Cache-Control", cacheControl);
+    headers.set("Vary", "Cookie");
+    if (etag) headers.set("ETag", etag);
+
+    if (ifNoneMatch && etagMatches(ifNoneMatch, etag)) {
+      return new Response(null, { status: 304, headers });
+    }
+
+    if (method === "HEAD") {
+      headers.set("Content-Length", String(head.size));
+      return new Response(null, { status: 200, headers });
+    }
+  }
+
   const object = await bucket.get(objectKey);
   if (!object?.body) {
     return new Response("Asset missing", { status: 404 });
   }
 
+  const etag = formatStrongEtag(object.etag);
   const headers = new Headers();
   headers.set(
     "Content-Type",
@@ -133,27 +269,33 @@ export const GET: APIRoute = async (context) => {
       photoVariantContentType(rawVariant, photo.mimeType),
   );
   headers.set("Content-Length", String(object.size));
-  const cacheableStandardGallery =
-    gallery.privacyMode === "standard" && !gallery.requireGuestEmail;
-  headers.set(
-    "Cache-Control",
-    cacheableStandardGallery ? "private, max-age=86400" : "private, no-store",
-  );
-  if (object.etag) {
-    headers.set("ETag", object.etag);
+  headers.set("Cache-Control", cacheControl);
+  headers.set("Vary", "Cookie");
+  if (etag) {
+    headers.set("ETag", etag);
   }
-  const isDownload = context.url.searchParams.get("download") === "1";
+
+  if (ifNoneMatch && etagMatches(ifNoneMatch, etag)) {
+    if (typeof object.body.cancel === "function") {
+      await object.body.cancel().catch(() => {});
+    }
+    headers.delete("Content-Length");
+    return new Response(null, { status: 304, headers });
+  }
+
   if (isDownload) {
     if (session?.vid) {
-      await recordVisitorDownload(db, gallery.id, session.vid);
+      await recordVisitorDownload(db, policy.id, session.vid);
     }
     const safeFilename = photo.filename.replace(/["\\\r\n]/g, "_");
     headers.set(
       "Content-Disposition",
       `attachment; filename="${safeFilename}"`,
     );
-    headers.set("Cache-Control", "private, no-store");
   }
 
   return new Response(object.body, { status: 200, headers });
-};
+}
+
+export const GET: APIRoute = (context) => handleMediaRequest(context, "GET");
+export const HEAD: APIRoute = (context) => handleMediaRequest(context, "HEAD");

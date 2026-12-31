@@ -2,13 +2,14 @@ import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { galleries, photos, scenes } from "../../../../../db/schema";
 import { isDemoUserEmail } from "../../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../../lib/media-cache";
 import { photoObjectKey } from "../../../../../lib/r2";
 import { requirePhotographer } from "../../../../../lib/request";
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
   const photoId = context.params.photoId?.trim();
-  const { user, studio, db, env, bucket } = await requirePhotographer(context);
+  const { user, studio, db, env, bucket, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return context.redirect("/login");
   }
@@ -76,6 +77,7 @@ export const POST: APIRoute = async (context) => {
       .update(photos)
       .set({ hiddenByPhotographer: !photo.hiddenByPhotographer })
       .where(eq(photos.id, photo.id));
+    await invalidateGalleryMediaCache(gallery.id, kv);
     return context.redirect(redirectTarget);
   }
 
@@ -116,6 +118,7 @@ export const POST: APIRoute = async (context) => {
         .where(eq(galleries.id, gallery.id));
     }
     await db.delete(photos).where(eq(photos.id, photo.id));
+    await invalidateGalleryMediaCache(gallery.id, kv);
     return context.redirect(redirectTarget);
   }
 
