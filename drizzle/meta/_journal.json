@@ -15,6 +15,13 @@
       "when": 1798747029335,
       "tag": "0001_deep_lester",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798749849228,
+      "tag": "0002_optimal_nextwave",
+      "breakpoints": true
     }
   ]
 }

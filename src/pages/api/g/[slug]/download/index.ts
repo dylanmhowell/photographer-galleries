@@ -1,6 +1,10 @@
 import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { studios } from "../../../../../db/schema";
+import {
+  computeAnalyticsSessionKey,
+  recordZipDownloadEvent,
+} from "../../../../../lib/analytics";
 import { dispatchCrmActivityWebhook } from "../../../../../lib/crm-webhook";
 import {
   parseSelectedPhotoIds,
@@ -122,8 +126,39 @@ async function handleDownload(
     );
   }
 
-  if (plan.viewer.session?.vid) {
+  if (plan.viewer.session?.vid && !plan.viewer.isStudioOwner) {
     await recordVisitorDownload(db, plan.gallery.id, plan.viewer.session.vid);
+  }
+
+  if (!plan.viewer.isStudioOwner && plan.gallery.status === "active") {
+    const sessionKey = await computeAnalyticsSessionKey({
+      galleryId: plan.gallery.id,
+      ip,
+      userAgent: context.request.headers.get("user-agent"),
+      secret: env.GALLERY_SESSION_SECRET,
+    });
+    const trackedPhotoIds =
+      plan.scope === "selection" || plan.scope === "favorites"
+        ? selectedPart.entries.slice(0, 100).map((entry) => entry.photoId)
+        : undefined;
+    await recordZipDownloadEvent(db, {
+      studioId: plan.gallery.studioId,
+      galleryId: plan.gallery.id,
+      visitorId: plan.viewer.session?.vid ?? null,
+      actorRole: plan.viewer.effectiveRole === "client" ? "client" : "guest",
+      sessionKey,
+      downloadSize: plan.size,
+      downloadScope: plan.scope,
+      photoCount: selectedPart.photoCount,
+      metadata: {
+        scopeLabel: plan.scopeLabel,
+        partNumber: selectedPart.partNumber,
+        totalParts: selectedPart.totalParts,
+        ...(trackedPhotoIds && trackedPhotoIds.length > 0
+          ? { photoIds: trackedPhotoIds }
+          : {}),
+      },
+    });
   }
 
   const galleryStudio = await db.query.studios.findFirst({

@@ -35,6 +35,7 @@ type ClientGalleryState = {
   galleryId: string;
   slug: string;
   role: "admin" | "client" | "guest";
+  trackAnalytics?: boolean;
   canHide: boolean;
   allowWebDownload: boolean;
   allowFullResDownload: boolean;
@@ -824,6 +825,65 @@ function initClientGallery(): void {
     img.src = `/media/${state.galleryId}/${photoId}/web`;
   }
 
+  // --- Batched Lightbox Photo-View Analytics ---
+  const trackAnalytics = Boolean(state.trackAnalytics);
+  const reportedPhotoViews = new Set<string>();
+  const pendingPhotoViews = new Set<string>();
+  let dwellTimer: number | null = null;
+  let flushTimer: number | null = null;
+
+  function flushPendingPhotoViews(useBeacon = false): void {
+    if (!trackAnalytics || pendingPhotoViews.size === 0) return;
+    const batch = Array.from(pendingPhotoViews);
+    pendingPhotoViews.clear();
+    if (flushTimer !== null) {
+      window.clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+
+    const endpoint = `${apiBase}/analytics/view`;
+    const payload = JSON.stringify({ photoIds: batch });
+
+    if (useBeacon && typeof navigator.sendBeacon === "function") {
+      try {
+        const blob = new Blob([payload], { type: "application/json" });
+        if (navigator.sendBeacon(endpoint, blob)) return;
+      } catch {
+        // Fallback to keepalive fetch below.
+      }
+    }
+
+    void fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function schedulePhotoViewTrack(photoId: string): void {
+    if (!trackAnalytics || !photoId || reportedPhotoViews.has(photoId)) return;
+    if (dwellTimer !== null) {
+      window.clearTimeout(dwellTimer);
+      dwellTimer = null;
+    }
+    // Brief dwell debounce (400ms) so rapidly arrowing past frames doesn't count skipped photos.
+    dwellTimer = window.setTimeout(() => {
+      dwellTimer = null;
+      if (lightboxPhotoId !== photoId || reportedPhotoViews.has(photoId)) return;
+      reportedPhotoViews.add(photoId);
+      pendingPhotoViews.add(photoId);
+      if (pendingPhotoViews.size >= 10) {
+        flushPendingPhotoViews(false);
+      } else if (flushTimer === null) {
+        flushTimer = window.setTimeout(() => {
+          flushTimer = null;
+          flushPendingPhotoViews(false);
+        }, 2500);
+      }
+    }, 400);
+  }
+
   function renderLightbox(): void {
     if (!lightbox || !lightboxPhotoId) return;
     const list = getFilteredPhotos();
@@ -909,6 +969,8 @@ function initClientGallery(): void {
     if (isPaginated && hasMorePhotos && !loadingPhotos && idx >= list.length - 5) {
       void fetchPhotosPage({ replace: false });
     }
+
+    schedulePhotoViewTrack(photo.id);
   }
 
   function openLightbox(photoId: string): void {
@@ -923,6 +985,11 @@ function initClientGallery(): void {
 
   function closeLightbox(): void {
     if (!lightbox) return;
+    if (dwellTimer !== null) {
+      window.clearTimeout(dwellTimer);
+      dwellTimer = null;
+    }
+    flushPendingPhotoViews(false);
     lightboxPhotoId = null;
     preloadedAroundId = null;
     lightbox.hidden = true;
@@ -1864,6 +1931,17 @@ function initClientGallery(): void {
       nextAction();
     }
   });
+
+  if (trackAnalytics) {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        flushPendingPhotoViews(true);
+      }
+    });
+    window.addEventListener("pagehide", () => {
+      flushPendingPhotoViews(true);
+    });
+  }
 
   renderGridAndCounts();
 }

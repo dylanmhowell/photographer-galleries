@@ -6,6 +6,7 @@ import {
   galleryVisitors,
   photos,
 } from "../../../../../db/schema";
+import { recordFavoriteEvent } from "../../../../../lib/analytics";
 import { dispatchCrmActivityWebhook } from "../../../../../lib/crm-webhook";
 import {
   canRoleViewPhoto,
@@ -177,6 +178,19 @@ export const POST: APIRoute = async (context) => {
       .set({ updatedAt: new Date() })
       .where(eq(favoriteLists.id, targetList.id)),
   ]);
+
+  if (!viewer.isStudioOwner && gallery.status === "active") {
+    await recordFavoriteEvent(db, {
+      studioId: gallery.studioId,
+      galleryId: gallery.id,
+      photoId: photo.id,
+      visitorId,
+      actorRole: viewer.effectiveRole === "client" ? "client" : "guest",
+      favorited,
+      listId: targetList.id,
+      listName: targetList.name,
+    });
+  }
 
   await dispatchCrmActivityWebhook({
     studio: gallery.studio,

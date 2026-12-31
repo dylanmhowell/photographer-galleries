@@ -1,6 +1,10 @@
 import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { galleries, photos } from "../../../../db/schema";
+import {
+  computeAnalyticsSessionKey,
+  recordPhotoDownloadEvent,
+} from "../../../../lib/analytics";
 import { hasAuthSessionCookie } from "../../../../lib/auth";
 import {
   parseGalleryPreviewMode,
@@ -294,8 +298,25 @@ async function handleMediaRequest(
   }
 
   if (isDownload) {
-    if (session?.vid) {
+    if (session?.vid && !isStudioOwner) {
       await recordVisitorDownload(db, policy.id, session.vid);
+    }
+    if (!isStudioOwner && policy.status === "active") {
+      const sessionKey = await computeAnalyticsSessionKey({
+        galleryId: policy.id,
+        ip,
+        userAgent: context.request.headers.get("user-agent"),
+        secret: env.GALLERY_SESSION_SECRET,
+      });
+      await recordPhotoDownloadEvent(db, {
+        studioId: policy.studioId,
+        galleryId: policy.id,
+        photoId: photo.id,
+        visitorId: session?.vid ?? null,
+        actorRole: session?.role === "client" ? "client" : "guest",
+        sessionKey,
+        downloadSize: rawVariant === "full" ? "full" : "web",
+      });
     }
     const safeFilename = photo.filename.replace(/["\\\r\n]/g, "_");
     headers.set(

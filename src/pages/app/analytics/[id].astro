@@ -1,0 +1,857 @@
+---
+import AnalyticsTrendChart from "../../../components/AnalyticsTrendChart.astro";
+import Icon from "../../../components/Icon.astro";
+import AppLayout from "../../../layouts/AppLayout.astro";
+import {
+  ANALYTICS_AUDIENCE_OPTIONS,
+  ANALYTICS_RANGE_OPTIONS,
+  loadGalleryAnalytics,
+  parseAnalyticsAudience,
+  parseAnalyticsRange,
+  parsePhotoAnalyticsSort,
+  PHOTO_ANALYTICS_SORT_OPTIONS,
+  pickAudienceCount,
+  type AnalyticsAudience,
+  type AnalyticsRange,
+  type PhotoAnalyticsSort,
+} from "../../../lib/analytics";
+import { formatLightroomFilenames } from "../../../lib/gallery-access";
+import { requirePhotographerOrRedirect } from "../../../lib/request";
+import {
+  resolveGallerySectionLabel,
+  resolveStudioName,
+} from "../../../lib/studio";
+
+const auth = await requirePhotographerOrRedirect(Astro);
+if (auth.redirected) return auth.response;
+
+const { db, studio } = auth;
+const studioName = resolveStudioName(studio);
+const sectionLabel = resolveGallerySectionLabel(studio);
+
+const galleryId = Astro.params.id?.trim();
+if (!galleryId) return Astro.redirect("/app/analytics");
+
+const sp = Astro.url.searchParams;
+const range = parseAnalyticsRange(sp.get("range"));
+const audience = parseAnalyticsAudience(sp.get("audience"));
+const photoSort = parsePhotoAnalyticsSort(sp.get("photoSort"));
+
+const loaded = await loadGalleryAnalytics(db, studio.id, galleryId, {
+  range,
+  audience,
+  photoSort,
+});
+if (!loaded) {
+  return Astro.redirect("/app/analytics");
+}
+
+const { gallery, report } = loaded;
+const { totals } = report;
+
+function buildUrl(overrides: {
+  range?: AnalyticsRange;
+  audience?: AnalyticsAudience;
+  photoSort?: PhotoAnalyticsSort;
+}): string {
+  const next = new URLSearchParams();
+  const r = overrides.range ?? range;
+  const a = overrides.audience ?? audience;
+  const ps = overrides.photoSort ?? photoSort;
+  if (r !== "30d") next.set("range", r);
+  if (a !== "all") next.set("audience", a);
+  if (ps !== "engagement") next.set("photoSort", ps);
+  const qs = next.toString();
+  return qs
+    ? `/app/analytics/${gallery.id}?${qs}`
+    : `/app/analytics/${gallery.id}`;
+}
+
+function buildOverviewUrl(): string {
+  const next = new URLSearchParams();
+  if (range !== "30d") next.set("range", range);
+  if (audience !== "all") next.set("audience", audience);
+  const qs = next.toString();
+  return qs ? `/app/analytics?${qs}` : "/app/analytics";
+}
+
+function buildCsvExportUrl(): string {
+  const next = new URLSearchParams();
+  next.set("range", range);
+  next.set("audience", audience);
+  next.set("photoSort", photoSort);
+  return `/api/galleries/${gallery.id}/analytics/export?${next.toString()}`;
+}
+
+function statusPillClasses(status: "draft" | "active" | "archived") {
+  if (status === "active") return "bg-teal-100 text-teal-900";
+  if (status === "archived") return "bg-stone-200 text-stone-700";
+  return "bg-amber-100 text-amber-900";
+}
+
+function formatDateTime(value: Date | null): string {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(value);
+}
+
+function formatDate(value: Date | null): string {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(value);
+}
+
+const headlineGalleryViews = pickAudienceCount(totals.galleryViews, audience);
+const headlinePhotoViews = pickAudienceCount(totals.photoViews, audience);
+const headlineFavorites = pickAudienceCount(totals.favorites, audience);
+const headlineDownloads = pickAudienceCount(totals.downloads, audience);
+const headlineDownloadedPhotos = pickAudienceCount(
+  totals.downloadedPhotos,
+  audience,
+);
+
+const viewedPct =
+  totals.totalPhotos > 0
+    ? Math.round((totals.uniquePhotosViewed / totals.totalPhotos) * 100)
+    : 0;
+
+const totalClientActions =
+  totals.galleryViews.client +
+  totals.photoViews.client +
+  totals.favorites.client +
+  totals.downloads.client;
+const totalGuestActions =
+  totals.galleryViews.guest +
+  totals.photoViews.guest +
+  totals.favorites.guest +
+  totals.downloads.guest;
+const combinedActions = totalClientActions + totalGuestActions;
+const clientSharePct =
+  combinedActions > 0 ? Math.round((totalClientActions / combinedActions) * 100) : 0;
+const guestSharePct = combinedActions > 0 ? 100 - clientSharePct : 0;
+
+const topEngagedPhotos = report.photoStats.slice(0, 60);
+const maxPhotoScore = Math.max(
+  1,
+  ...topEngagedPhotos.map((p) => p.engagementScore),
+);
+const topLightroomFilenames = formatLightroomFilenames(
+  report.photoStats.slice(0, 25).map((p) => p.filename),
+);
+const hasAnonGuestActivity =
+  report.anonymousGuests.galleryViews > 0 ||
+  report.anonymousGuests.photoViews > 0 ||
+  report.anonymousGuests.downloadsCount > 0;
+---
+
+<AppLayout title={`${gallery.title} · Analytics`} studioName={studioName}>
+  <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+    <a
+      href={buildOverviewUrl()}
+      class="font-semibold text-[var(--color-accent)] hover:underline"
+    >
+      ← All gallery analytics
+    </a>
+    <a
+      href={`/app/galleries/${gallery.id}`}
+      class="font-semibold text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+    >
+      Manage gallery →
+    </a>
+  </div>
+
+  <div class="mt-2 flex flex-wrap items-start justify-between gap-4">
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="page-title">{gallery.title}</h1>
+        <span class:list={["status-pill", statusPillClasses(gallery.status)]}>
+          {gallery.status}
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+        {[
+          `/g/${gallery.slug}`,
+          gallery.clientName ? `Client: ${gallery.clientName}` : null,
+          `${totals.totalPhotos.toLocaleString()} photos`,
+          gallery.privacyMode === "private"
+            ? "Private (Client-only)"
+            : gallery.privacyMode === "password"
+              ? "Password protected"
+              : "Standard",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <a href={buildCsvExportUrl()} class="btn btn-secondary text-sm">
+        <Icon name="download" class="size-4" />
+        Export CSV
+      </a>
+      <a href={`/app/galleries/${gallery.id}`} class="btn btn-secondary text-sm">
+        <Icon name="sliders" class="size-4" />
+        Gallery settings
+      </a>
+    </div>
+  </div>
+
+  <!-- Filters: Date Range + Audience -->
+  <div class="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-line)] bg-white/80 p-3">
+    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Date range">
+      {ANALYTICS_RANGE_OPTIONS.map((opt) => (
+        <a
+          href={buildUrl({ range: opt.value })}
+          aria-current={range === opt.value ? "true" : undefined}
+          class:list={[
+            "rounded-full border px-3 py-1 text-xs font-semibold transition",
+            range === opt.value
+              ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
+              : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+          ]}
+        >
+          {opt.label}
+        </a>
+      ))}
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Audience filter">
+      {ANALYTICS_AUDIENCE_OPTIONS.map((opt) => (
+        <a
+          href={buildUrl({ audience: opt.value })}
+          aria-current={audience === opt.value ? "true" : undefined}
+          class:list={[
+            "rounded-full border px-3 py-1 text-xs font-semibold transition",
+            audience === opt.value
+              ? "border-teal-700 bg-teal-700 text-white"
+              : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+          ]}
+        >
+          {opt.label}
+        </a>
+      ))}
+    </div>
+  </div>
+
+  <!-- Gallery KPI Stat Strip -->
+  <dl class="stat-strip mt-5">
+    <div>
+      <dt>Gallery visits</dt>
+      <dd>{headlineGalleryViews.toLocaleString()}</dd>
+      <p>
+        {totals.galleryViews.client.toLocaleString()} client ·{" "}
+        {totals.galleryViews.guest.toLocaleString()} non-client
+      </p>
+    </div>
+    <div>
+      <dt>Photo views</dt>
+      <dd>{headlinePhotoViews.toLocaleString()}</dd>
+      <p>
+        {totals.uniquePhotosViewed.toLocaleString()} of {totals.totalPhotos.toLocaleString()} photos ({viewedPct}%)
+      </p>
+    </div>
+    <div>
+      <dt>Favorites</dt>
+      <dd>{headlineFavorites.toLocaleString()}</dd>
+      <p>
+        {totals.favorites.client.toLocaleString()} client ·{" "}
+        {totals.favorites.guest.toLocaleString()} non-client ·{" "}
+        {totals.favoriteListsCount} {totals.favoriteListsCount === 1 ? "list" : "lists"}
+      </p>
+    </div>
+    <div>
+      <dt>Downloads</dt>
+      <dd>{headlineDownloads.toLocaleString()}</dd>
+      <p>
+        {totals.singleDownloads} single · {totals.zipDownloads} ZIP ({headlineDownloadedPhotos.toLocaleString()} photos)
+      </p>
+    </div>
+  </dl>
+
+  <!-- Trend Chart + Client Progress / Audience Split -->
+  <div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+    <AnalyticsTrendChart
+      series={report.dailySeries}
+      audience={audience}
+      title="Gallery activity over time"
+      subtitle="Daily client and non-client views, favorites, and downloads"
+    />
+
+    <div class="panel flex flex-col justify-between gap-4">
+      <div>
+        <h2 class="font-display text-base font-semibold">
+          Client status &amp; guest reach
+        </h2>
+        <p class="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+          Quick check on client engagement vs. non-client visitors.
+        </p>
+
+        <div class="mt-3 flex flex-wrap gap-2">
+          <span
+            class:list={[
+              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold",
+              totals.clientHasViewed
+                ? "border-teal-300 bg-teal-50 text-teal-900"
+                : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)]",
+            ]}
+          >
+            <Icon name={totals.clientHasViewed ? "check" : "eye"} class="size-3.5" />
+            {totals.clientHasViewed ? "Client viewed" : "Not viewed by client yet"}
+          </span>
+          <span
+            class:list={[
+              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold",
+              totals.clientHasFavorited
+                ? "border-rose-300 bg-rose-50 text-rose-800"
+                : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)]",
+            ]}
+          >
+            <Icon name={totals.clientHasFavorited ? "heart-filled" : "heart"} class="size-3.5" />
+            {totals.clientHasFavorited ? "Client favorited" : "No client favorites"}
+          </span>
+          <span
+            class:list={[
+              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold",
+              totals.clientHasDownloaded
+                ? "border-teal-300 bg-teal-50 text-teal-900"
+                : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)]",
+            ]}
+          >
+            <Icon name="download" class="size-3.5" />
+            {totals.clientHasDownloaded ? "Client downloaded" : "No client downloads"}
+          </span>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between text-xs font-semibold">
+          <span class="text-teal-800">Clients ({clientSharePct}%)</span>
+          <span class="text-amber-700">Non-client guests ({guestSharePct}%)</span>
+        </div>
+        <div class="mt-1.5 flex h-2.5 w-full overflow-hidden rounded-full bg-stone-200">
+          {combinedActions > 0 ? (
+            <>
+              <div class="bg-teal-700" style={`width: ${clientSharePct}%`} />
+              <div class="bg-amber-500" style={`width: ${guestSharePct}%`} />
+            </>
+          ) : (
+            <div class="w-full bg-stone-200" />
+          )}
+        </div>
+      </div>
+
+      <dl class="grid grid-cols-3 gap-2 rounded-xl border border-[var(--color-line)] bg-white p-3 text-center text-xs">
+        <div>
+          <dt class="text-[11px] text-[var(--color-ink-muted)]">Clients</dt>
+          <dd class="mt-0.5 font-display text-lg font-semibold tabular-nums text-teal-800">
+            {totals.uniqueClients}
+          </dd>
+        </div>
+        <div>
+          <dt class="text-[11px] text-[var(--color-ink-muted)]">Email guests</dt>
+          <dd class="mt-0.5 font-display text-lg font-semibold tabular-nums text-amber-700">
+            {totals.identifiedGuests}
+          </dd>
+        </div>
+        <div>
+          <dt class="text-[11px] text-[var(--color-ink-muted)]">Anon guests</dt>
+          <dd class="mt-0.5 font-display text-lg font-semibold tabular-nums text-amber-700">
+            {totals.anonymousGuestSessions}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  </div>
+
+  <!-- Photo-by-Photo Engagement Leaderboard -->
+  <section class="mt-8">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h2 class="font-display text-xl font-semibold">
+          Photo-by-photo engagement
+        </h2>
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Exact photos viewed in the lightbox, favorited, or downloaded ({report.photoStats.length.toLocaleString()} engaged · {report.unviewedPhotosCount.toLocaleString()} unviewed).
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        {topLightroomFilenames && (
+          <button
+            type="button"
+            class="btn btn-secondary py-1.5 text-xs"
+            data-copy-text={topLightroomFilenames}
+          >
+            <Icon name="copy" class="size-3.5" />
+            Copy top filenames for Lightroom
+          </button>
+        )}
+      </div>
+    </div>
+
+    <div class="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Sort photos">
+      {PHOTO_ANALYTICS_SORT_OPTIONS.map((opt) => (
+        <a
+          href={buildUrl({ photoSort: opt.value })}
+          class:list={[
+            "rounded-full border px-3 py-1 text-xs font-semibold transition",
+            photoSort === opt.value
+              ? "border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]"
+              : "border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+          ]}
+        >
+          {opt.label}
+        </a>
+      ))}
+    </div>
+
+    {topEngagedPhotos.length === 0 ? (
+      <div class="panel mt-4 py-10 text-center">
+        <p class="font-display text-base font-semibold">No photo-level engagement yet</p>
+        <p class="mx-auto mt-1 max-w-md text-xs text-[var(--color-ink-muted)]">
+          When clients or non-client visitors open photos in the lightbox, heart favorites, or download individual/selected photos, each photo will rank here.
+        </p>
+      </div>
+    ) : (
+      <div class="panel mt-4 overflow-x-auto p-0">
+        <table class="w-full min-w-[42rem] border-collapse text-left text-xs">
+          <thead>
+            <tr class="border-b border-[var(--color-line)] text-[11px] font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+              <th class="px-4 py-3">Photo</th>
+              <th class="px-3 py-3 text-right">Lightbox views</th>
+              <th class="px-3 py-3 text-right">Favorites</th>
+              <th class="px-3 py-3 text-right">Downloads</th>
+              <th class="px-4 py-3">Engagement</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--color-line)]">
+            {topEngagedPhotos.map((photo, index) => {
+              const viewsCount = pickAudienceCount(photo.views, audience);
+              const favCount = pickAudienceCount(photo.favorites, audience);
+              const dlCount = pickAudienceCount(photo.downloads, audience);
+              const barPct = Math.max(
+                4,
+                Math.round((photo.engagementScore / maxPhotoScore) * 100),
+              );
+              return (
+                <tr class="hover:bg-stone-50/70">
+                  <td class="px-4 py-2.5">
+                    <div class="flex items-center gap-3">
+                      <span class="w-5 shrink-0 text-right font-mono text-[11px] text-[var(--color-ink-muted)]">
+                        {index + 1}
+                      </span>
+                      <img
+                        src={`/media/${gallery.id}/${photo.photoId}/thumb`}
+                        alt={photo.filename}
+                        class="size-12 shrink-0 rounded-md border border-[var(--color-line)] object-cover"
+                        loading="lazy"
+                      />
+                      <div class="min-w-0">
+                        <p class="truncate font-semibold text-[var(--color-ink)]">
+                          {photo.filename}
+                        </p>
+                        <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--color-ink-muted)]">
+                          {photo.sceneName && (
+                            <span class="rounded bg-stone-100 px-1.5 py-0.5 font-medium text-stone-700">
+                              {photo.sceneName}
+                            </span>
+                          )}
+                          {photo.favoriteActorNames.length > 0 && (
+                            <span class="truncate">
+                              ♥ {photo.favoriteActorNames.slice(0, 2).join(", ")}
+                              {photo.favoriteActorNames.length > 2
+                                ? ` +${photo.favoriteActorNames.length - 2}`
+                                : ""}
+                            </span>
+                          )}
+                          {photo.hasNotes && (
+                            <span class="rounded bg-rose-50 px-1.5 py-0.5 font-medium text-rose-700">
+                              Has note
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+
+                  <td class="px-3 py-2.5 text-right tabular-nums">
+                    <p class="text-sm font-semibold text-[var(--color-ink)]">
+                      {viewsCount.toLocaleString()}
+                    </p>
+                    <p class="text-[11px] text-[var(--color-ink-muted)]">
+                      {photo.views.client}c · {photo.views.guest}g
+                    </p>
+                  </td>
+
+                  <td class="px-3 py-2.5 text-right tabular-nums">
+                    <p class="text-sm font-semibold text-rose-700">
+                      {favCount.toLocaleString()}
+                    </p>
+                    <p class="text-[11px] text-[var(--color-ink-muted)]">
+                      {photo.favorites.client}c · {photo.favorites.guest}g
+                    </p>
+                  </td>
+
+                  <td class="px-3 py-2.5 text-right tabular-nums">
+                    <p class="text-sm font-semibold text-teal-800">
+                      {dlCount.toLocaleString()}
+                    </p>
+                    <p class="text-[11px] text-[var(--color-ink-muted)]">
+                      {photo.downloads.client}c · {photo.downloads.guest}g
+                      {photo.fullDownloads + photo.webDownloads > 0
+                        ? ` (${photo.fullDownloads} full · ${photo.webDownloads} web)`
+                        : ""}
+                    </p>
+                  </td>
+
+                  <td class="w-36 px-4 py-2.5">
+                    <div class="h-2 w-full overflow-hidden rounded-full bg-stone-200">
+                      <div
+                        class="h-full rounded-full bg-teal-700"
+                        style={`width: ${barPct}%`}
+                      />
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {report.photoStats.length > topEngagedPhotos.length && (
+          <p class="border-t border-[var(--color-line)] px-4 py-2.5 text-xs text-[var(--color-ink-muted)]">
+            Showing top {topEngagedPhotos.length} of {report.photoStats.length.toLocaleString()} engaged photos.{" "}
+            <a href={buildCsvExportUrl()} class="font-semibold text-[var(--color-accent)] hover:underline">
+              Export CSV
+            </a>{" "}
+            for the full list.
+          </p>
+        )}
+      </div>
+    )}
+  </section>
+
+  <!-- Folder / Scene Engagement Breakdown -->
+  {report.sceneStats.length > 1 && (
+    <section class="mt-8">
+      <h2 class="font-display text-lg font-semibold">
+        Engagement by {sectionLabel.singularLower}
+      </h2>
+      <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {report.sceneStats.map((scene) => {
+          const pctViewed =
+            scene.photoCount > 0
+              ? Math.round((scene.viewedPhotoCount / scene.photoCount) * 100)
+              : 0;
+          return (
+            <div class="panel grid gap-2 p-4">
+              <div class="flex items-center justify-between gap-2">
+                <p class="truncate font-semibold text-sm">{scene.sceneName}</p>
+                <span class="text-xs text-[var(--color-ink-muted)]">
+                  {scene.photoCount} photos
+                </span>
+              </div>
+              <div class="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                <div
+                  class="h-full rounded-full bg-teal-700"
+                  style={`width: ${pctViewed}%`}
+                />
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-ink-muted)]">
+                <span>{pctViewed}% viewed</span>
+                <span class="tabular-nums">
+                  {pickAudienceCount(scene.photoViews, audience)} views ·{" "}
+                  {pickAudienceCount(scene.favorites, audience)} favs ·{" "}
+                  {pickAudienceCount(scene.downloads, audience)} dls
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  <!-- Visitors & Download Breakdown -->
+  <div class="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:items-start">
+    <section class="panel grid gap-4">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="font-display text-base font-semibold">
+            Clients &amp; non-client visitors
+          </h2>
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Individual visitor activity plus anonymous guest traffic
+          </p>
+        </div>
+        <span class="text-xs text-[var(--color-ink-muted)]">
+          {report.visitorStats.length + (hasAnonGuestActivity && audience !== "client" ? 1 : 0)}{" "}
+          {report.visitorStats.length === 1 && !hasAnonGuestActivity ? "entry" : "entries"}
+        </span>
+      </div>
+
+      {report.visitorStats.length === 0 && (!hasAnonGuestActivity || audience === "client") ? (
+        <p class="py-4 text-sm text-[var(--color-ink-muted)]">
+          No visitor activity recorded for this filter yet.
+        </p>
+      ) : (
+        <div class="divide-y divide-[var(--color-line)]">
+          {report.visitorStats.map((visitor) => (
+            <div class="flex flex-wrap items-center justify-between gap-3 py-3 text-xs first:pt-0 last:pb-0">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="truncate text-sm font-semibold text-[var(--color-ink)]">
+                    {visitor.displayName}
+                  </p>
+                  <span
+                    class:list={[
+                      "status-pill text-[10px]",
+                      visitor.role === "client"
+                        ? "bg-teal-100 text-teal-900"
+                        : "bg-amber-100 text-amber-900",
+                    ]}
+                  >
+                    {visitor.role === "client" ? "Client" : "Non-client guest"}
+                  </span>
+                </div>
+                <p class="mt-0.5 truncate text-[11px] text-[var(--color-ink-muted)]">
+                  {visitor.isSynthetic ? "Client Link" : visitor.email} · First seen{" "}
+                  {formatDate(visitor.firstSeenAt)}
+                </p>
+              </div>
+              <div class="text-right tabular-nums">
+                <p class="font-semibold text-[var(--color-ink)]">
+                  {visitor.galleryViews} visits · {visitor.photoViews} photo views ·{" "}
+                  {visitor.favoritesCount} favs · {visitor.downloadsCount} dls
+                </p>
+                <p class="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                  Last active {formatDateTime(visitor.lastActiveAt)}
+                </p>
+              </div>
+            </div>
+          ))}
+
+          {hasAnonGuestActivity && audience !== "client" && (
+            <div class="flex flex-wrap items-center justify-between gap-3 py-3 text-xs last:pb-0">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="text-sm font-semibold text-[var(--color-ink)]">
+                    Anonymous non-client visitors
+                  </p>
+                  <span class="status-pill bg-amber-100 text-[10px] text-amber-900">
+                    Guest · No email
+                  </span>
+                </div>
+                <p class="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                  ~{report.anonymousGuests.estimatedSessions.toLocaleString()}{" "}
+                  {report.anonymousGuests.estimatedSessions === 1 ? "session" : "sessions"} (privacy-safe daily fingerprint, no raw IP stored)
+                </p>
+              </div>
+              <div class="text-right tabular-nums">
+                <p class="font-semibold text-[var(--color-ink)]">
+                  {report.anonymousGuests.galleryViews} visits ·{" "}
+                  {report.anonymousGuests.photoViews} photo views ·{" "}
+                  {report.anonymousGuests.downloadsCount} dls ({report.anonymousGuests.downloadedPhotos} photos)
+                </p>
+                <p class="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                  Last active {formatDateTime(report.anonymousGuests.lastActiveAt)}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+
+    <section class="panel grid gap-4">
+      <div>
+        <h2 class="font-display text-base font-semibold">Download breakdown</h2>
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Single photos vs. ZIP archives and resolution sizes
+        </p>
+      </div>
+
+      <dl class="grid gap-2 text-xs">
+        <div class="flex items-center justify-between rounded-lg bg-stone-50 px-3 py-2">
+          <dt class="font-medium text-[var(--color-ink)]">Single photo downloads</dt>
+          <dd class="tabular-nums">
+            <strong class="font-semibold">
+              {pickAudienceCount(report.downloadBreakdown.single, audience).toLocaleString()}
+            </strong>
+            <span class="ml-1.5 text-[11px] text-[var(--color-ink-muted)]">
+              ({report.downloadBreakdown.single.client}c · {report.downloadBreakdown.single.guest}g)
+            </span>
+          </dd>
+        </div>
+
+        <div class="flex items-center justify-between rounded-lg bg-stone-50 px-3 py-2">
+          <dt class="font-medium text-[var(--color-ink)]">Full gallery ZIPs</dt>
+          <dd class="tabular-nums">
+            <strong class="font-semibold">
+              {pickAudienceCount(report.downloadBreakdown.galleryZip, audience).toLocaleString()}
+            </strong>
+            <span class="ml-1.5 text-[11px] text-[var(--color-ink-muted)]">
+              ({report.downloadBreakdown.galleryZip.client}c · {report.downloadBreakdown.galleryZip.guest}g)
+            </span>
+          </dd>
+        </div>
+
+        <div class="flex items-center justify-between rounded-lg bg-stone-50 px-3 py-2">
+          <dt class="font-medium text-[var(--color-ink)]">{sectionLabel.singular} ZIPs</dt>
+          <dd class="tabular-nums">
+            <strong class="font-semibold">
+              {pickAudienceCount(report.downloadBreakdown.sceneZip, audience).toLocaleString()}
+            </strong>
+            <span class="ml-1.5 text-[11px] text-[var(--color-ink-muted)]">
+              ({report.downloadBreakdown.sceneZip.client}c · {report.downloadBreakdown.sceneZip.guest}g)
+            </span>
+          </dd>
+        </div>
+
+        <div class="flex items-center justify-between rounded-lg bg-stone-50 px-3 py-2">
+          <dt class="font-medium text-[var(--color-ink)]">Favorites &amp; selection ZIPs</dt>
+          <dd class="tabular-nums">
+            <strong class="font-semibold">
+              {(
+                pickAudienceCount(report.downloadBreakdown.favoritesZip, audience) +
+                pickAudienceCount(report.downloadBreakdown.selectionZip, audience)
+              ).toLocaleString()}
+            </strong>
+            <span class="ml-1.5 text-[11px] text-[var(--color-ink-muted)]">
+              ({report.downloadBreakdown.favoritesZip.client + report.downloadBreakdown.selectionZip.client}c ·{" "}
+              {report.downloadBreakdown.favoritesZip.guest + report.downloadBreakdown.selectionZip.guest}g)
+            </span>
+          </dd>
+        </div>
+      </dl>
+
+      <div class="grid grid-cols-2 gap-2 border-t border-[var(--color-line)]/70 pt-3 text-xs">
+        <div class="rounded-lg border border-[var(--color-line)] bg-white px-3 py-2">
+          <p class="text-[11px] text-[var(--color-ink-muted)]">Full resolution</p>
+          <p class="mt-0.5 font-display text-base font-semibold tabular-nums">
+            {pickAudienceCount(report.downloadBreakdown.fullRes, audience).toLocaleString()}
+          </p>
+        </div>
+        <div class="rounded-lg border border-[var(--color-line)] bg-white px-3 py-2">
+          <p class="text-[11px] text-[var(--color-ink-muted)]">Web size</p>
+          <p class="mt-0.5 font-display text-base font-semibold tabular-nums">
+            {pickAudienceCount(report.downloadBreakdown.webSize, audience).toLocaleString()}
+          </p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Recent Gallery Activity Feed -->
+  <section class="panel mt-8 grid gap-4">
+    <div class="flex items-center justify-between gap-2">
+      <div>
+        <h2 class="font-display text-base font-semibold">Recent gallery activity</h2>
+        <p class="text-xs text-[var(--color-ink-muted)]">
+          Chronological timeline of client and non-client actions
+        </p>
+      </div>
+      <span class="text-xs text-[var(--color-ink-muted)]">
+        {report.recentActivity.length} latest
+      </span>
+    </div>
+
+    {report.recentActivity.length === 0 ? (
+      <p class="py-4 text-sm text-[var(--color-ink-muted)]">
+        No activity recorded in this window yet.
+      </p>
+    ) : (
+      <ul class="divide-y divide-[var(--color-line)]">
+        {report.recentActivity.map((item) => (
+          <li class="flex items-center justify-between gap-3 py-2.5 text-xs first:pt-0 last:pb-0">
+            <div class="flex min-w-0 items-center gap-3">
+              {item.photoId ? (
+                <img
+                  src={`/media/${gallery.id}/${item.photoId}/thumb`}
+                  alt=""
+                  class="size-10 shrink-0 rounded-md border border-[var(--color-line)] object-cover"
+                  loading="lazy"
+                />
+              ) : (
+                <span class="grid size-10 shrink-0 place-items-center rounded-md border border-[var(--color-line)] bg-stone-50 text-[var(--color-ink-muted)]">
+                  <Icon
+                    name={
+                      item.eventType === "zip_download"
+                        ? "download"
+                        : item.eventType === "favorite_add"
+                          ? "heart-filled"
+                          : "eye"
+                    }
+                    class="size-4"
+                  />
+                </span>
+              )}
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-semibold text-[var(--color-ink)]">
+                    {item.actorLabel}
+                  </span>
+                  <span
+                    class:list={[
+                      "status-pill px-1.5 py-0 text-[10px]",
+                      item.actorRole === "client"
+                        ? "bg-teal-100 text-teal-900"
+                        : "bg-amber-100 text-amber-900",
+                    ]}
+                  >
+                    {item.actorRole === "client" ? "Client" : "Guest"}
+                  </span>
+                  {item.actorSubLabel && (
+                    <span class="truncate text-[11px] text-[var(--color-ink-muted)]">
+                      {item.actorSubLabel}
+                    </span>
+                  )}
+                </div>
+                <p class="mt-0.5 text-[var(--color-ink)]">
+                  {item.actionLabel}
+                  {item.detailLabel ? (
+                    <span class="font-mono text-[11px] text-[var(--color-ink-muted)]">
+                      {" "}· {item.detailLabel}
+                    </span>
+                  ) : null}
+                </p>
+              </div>
+            </div>
+
+            <time
+              datetime={item.createdAt.toISOString()}
+              class="shrink-0 whitespace-nowrap text-[11px] text-[var(--color-ink-muted)]"
+            >
+              {formatDateTime(item.createdAt)}
+            </time>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+
+  <script>
+    document.querySelectorAll<HTMLButtonElement>("[data-copy-text]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.dataset.copyText;
+        if (!text) return;
+        const original = btn.innerHTML;
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.textContent = "Copied!";
+          window.setTimeout(() => {
+            btn.innerHTML = original;
+          }, 1800);
+        } catch {
+          // Ignore clipboard permission errors in restricted contexts.
+        }
+      });
+    });
+  </script>
+</AppLayout>

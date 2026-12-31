@@ -976,7 +976,7 @@ test("dispatchCrmActivityWebhook includes visitor info in payload", async () => 
 
 // ─── Drizzle migration journal check ────────────────────────────────────────
 
-test("drizzle/meta/_journal.json has exactly 2 migrations (0000 + 0001)", () => {
+test("drizzle/meta/_journal.json includes baseline 0000 and 0001 CRM/blog hook migrations", () => {
   const journalPath = path.resolve("drizzle", "meta", "_journal.json");
   assert.equal(fs.existsSync(journalPath), true, "_journal.json should exist");
 
@@ -984,13 +984,13 @@ test("drizzle/meta/_journal.json has exactly 2 migrations (0000 + 0001)", () => 
     fs.readFileSync(journalPath, "utf8"),
   ) as { entries: Array<{ idx: number; tag: string }> };
 
-  assert.equal(journal.entries.length, 2, "should have exactly 2 migrations");
+  assert.ok(journal.entries.length >= 2, "should have at least 2 migrations");
 
   // Baseline migration
   assert.equal(journal.entries[0]!.idx, 0);
   assert.ok(journal.entries[0]!.tag.startsWith("0000_"));
 
-  // New migration adding CRM activity webhook + blog deploy hook columns
+  // Migration adding CRM activity webhook + blog deploy hook columns
   assert.equal(journal.entries[1]!.idx, 1);
   assert.ok(journal.entries[1]!.tag.startsWith("0001_"));
 });

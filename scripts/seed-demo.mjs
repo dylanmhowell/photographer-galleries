@@ -26,6 +26,7 @@ import {
   favoriteItems,
   favoriteLists,
   galleries,
+  galleryAnalyticsEvents,
   galleryVisitors,
   photos,
   scenes,
@@ -565,22 +566,26 @@ async function main() {
         }
 
         const guestEmail = "clara.guest@example.com";
-        const existingGuest = await db.query.galleryVisitors.findFirst({
+        let guestVisitor = await db.query.galleryVisitors.findFirst({
           where: and(
             eq(galleryVisitors.galleryId, gallery.id),
             eq(galleryVisitors.email, guestEmail),
           ),
         });
-        if (!existingGuest) {
-          await db.insert(galleryVisitors).values({
-            id: createId(),
-            galleryId: gallery.id,
-            email: guestEmail,
-            name: "Aunt Clara",
-            role: "guest",
-            viewCount: 3,
-            downloadCount: 1,
-          });
+        if (!guestVisitor) {
+          const [insertedGuest] = await db
+            .insert(galleryVisitors)
+            .values({
+              id: createId(),
+              galleryId: gallery.id,
+              email: guestEmail,
+              name: "Aunt Clara",
+              role: "guest",
+              viewCount: 3,
+              downloadCount: 1,
+            })
+            .returning();
+          guestVisitor = insertedGuest;
         }
 
         let favList = await db.query.favoriteLists.findFirst({
@@ -615,6 +620,163 @@ async function main() {
               photoId: record.id,
             })
             .onConflictDoNothing();
+        }
+
+        // Seed idempotent sample analytics events (client, identified guest, and anonymous guest)
+        const existingEvent = await db.query.galleryAnalyticsEvents.findFirst({
+          where: eq(galleryAnalyticsEvents.galleryId, gallery.id),
+          columns: { id: true },
+        });
+        if (!existingEvent) {
+          const seededPhotos = Array.from(photoRecordsByFilename.values());
+          const dayMs = 24 * 60 * 60 * 1000;
+          const sampleEvents = [];
+          const pickPhoto = (idx) => seededPhotos[idx % seededPhotos.length]?.id ?? null;
+
+          if (seededPhotos.length > 0) {
+            sampleEvents.push(
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                visitorId: clientVisitor.id,
+                actorRole: "client",
+                eventType: "gallery_view",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 6 * dayMs),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                visitorId: clientVisitor.id,
+                actorRole: "client",
+                eventType: "gallery_view",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 2 * dayMs),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                photoId: pickPhoto(0),
+                visitorId: clientVisitor.id,
+                actorRole: "client",
+                eventType: "photo_view",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 6 * dayMs + 60_000),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                photoId: pickPhoto(1),
+                visitorId: clientVisitor.id,
+                actorRole: "client",
+                eventType: "photo_view",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 6 * dayMs + 120_000),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                photoId: pickPhoto(0),
+                visitorId: clientVisitor.id,
+                actorRole: "client",
+                eventType: "photo_download",
+                downloadSize: "full",
+                downloadScope: "single",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 2 * dayMs + 90_000),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                visitorId: clientVisitor.id,
+                actorRole: "client",
+                eventType: "zip_download",
+                downloadSize: "full",
+                downloadScope: "gallery",
+                photoCount: seededPhotos.length,
+                metadata: { scopeLabel: gallery.title, partNumber: 1, totalParts: 1 },
+                createdAt: new Date(now.getTime() - 2 * dayMs + 180_000),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                visitorId: guestVisitor?.id ?? null,
+                actorRole: "guest",
+                eventType: "gallery_view",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 4 * dayMs),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                photoId: pickPhoto(0),
+                visitorId: guestVisitor?.id ?? null,
+                actorRole: "guest",
+                eventType: "photo_view",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 4 * dayMs + 60_000),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                photoId: pickPhoto(2),
+                visitorId: guestVisitor?.id ?? null,
+                actorRole: "guest",
+                eventType: "photo_download",
+                downloadSize: "web",
+                downloadScope: "single",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 4 * dayMs + 120_000),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                visitorId: null,
+                actorRole: "guest",
+                eventType: "gallery_view",
+                sessionKey: "demo-anon-guest-1",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 1 * dayMs),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                photoId: pickPhoto(1),
+                visitorId: null,
+                actorRole: "guest",
+                eventType: "photo_view",
+                sessionKey: "demo-anon-guest-1",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 1 * dayMs + 45_000),
+              },
+              {
+                id: createId(),
+                studioId: studio.id,
+                galleryId: gallery.id,
+                photoId: pickPhoto(1),
+                visitorId: null,
+                actorRole: "guest",
+                eventType: "photo_download",
+                sessionKey: "demo-anon-guest-1",
+                downloadSize: "web",
+                downloadScope: "single",
+                photoCount: 1,
+                createdAt: new Date(now.getTime() - 1 * dayMs + 90_000),
+              },
+            );
+            await db.insert(galleryAnalyticsEvents).values(sampleEvents);
+          }
         }
       }
 

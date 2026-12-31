@@ -9,6 +9,10 @@ import {
   scenes,
 } from "../../db/schema";
 import GalleryLayout from "../../layouts/GalleryLayout.astro";
+import {
+  computeAnalyticsSessionKey,
+  recordGalleryViewEvent,
+} from "../../lib/analytics";
 import { resolveBrand } from "../../lib/brand";
 import {
   GALLERY_SORT_OPTIONS,
@@ -30,6 +34,7 @@ import {
 } from "../../lib/gallery-access";
 import { isDemoLoginEnabled } from "../../lib/env";
 import { getAppContext } from "../../lib/request";
+import { getClientIp } from "../../lib/security";
 import {
   resolveGallerySectionLabel,
   resolveStudioName,
@@ -268,6 +273,24 @@ if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
 
   hasVisitorEmailRecord = Boolean(visitorId || viewer.isAdmin);
 
+  // Record a deduplicated gallery view for real clients and non-client guests (never studio owners/previews).
+  if (!viewer.isStudioOwner && gallery.status === "active") {
+    const ip = getClientIp(Astro.request);
+    const sessionKey = await computeAnalyticsSessionKey({
+      galleryId: gallery.id,
+      ip,
+      userAgent: Astro.request.headers.get("user-agent"),
+      secret: env.GALLERY_SESSION_SECRET,
+    });
+    await recordGalleryViewEvent(db, {
+      studioId: gallery.studioId,
+      galleryId: gallery.id,
+      visitorId,
+      actorRole: viewer.effectiveRole === "client" ? "client" : "guest",
+      sessionKey,
+    });
+  }
+
   if (visitorId) {
     const lists = await db
       .select()
@@ -353,6 +376,7 @@ const clientStateJson =
         galleryId: gallery.id,
         slug: gallery.slug,
         role: viewer.effectiveRole,
+        trackAnalytics: !viewer.isStudioOwner && gallery.status === "active",
         canHide: canHidePhotos,
         allowWebDownload,
         allowFullResDownload,

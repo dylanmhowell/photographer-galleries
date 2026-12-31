@@ -1,0 +1,129 @@
+---
+import type { AnalyticsAudience, DailyActivityPoint } from "../lib/analytics";
+
+type Props = {
+  series: readonly DailyActivityPoint[];
+  audience: AnalyticsAudience;
+  title?: string;
+  subtitle?: string;
+};
+
+const {
+  series,
+  audience,
+  title = "Daily activity",
+  subtitle = "Gallery visits, photo views, favorites, and downloads per day",
+} = Astro.props;
+
+const maxTotal = Math.max(1, ...series.map((d) => d.total));
+const hasAnyActivity = series.some((d) => d.total > 0);
+const totalEvents = series.reduce((sum, d) => sum + d.total, 0);
+const peakDay = series.reduce<DailyActivityPoint | null>(
+  (best, d) => (!best || d.total > best.total ? d : best),
+  null,
+);
+
+const firstLabel = series[0]?.label ?? "";
+const midLabel = series[Math.floor(series.length / 2)]?.label ?? "";
+const lastLabel = series[series.length - 1]?.label ?? "";
+---
+
+<div class="panel flex flex-col justify-between gap-4">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h2 class="font-display text-base font-semibold">{title}</h2>
+      <p class="mt-0.5 text-xs text-[var(--color-ink-muted)]">{subtitle}</p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-3 text-xs text-[var(--color-ink-muted)]">
+      {audience !== "guest" && (
+        <span class="inline-flex items-center gap-1.5">
+          <span class="inline-block size-2.5 rounded-sm bg-teal-700" aria-hidden="true"></span>
+          Client
+        </span>
+      )}
+      {audience !== "client" && (
+        <span class="inline-flex items-center gap-1.5">
+          <span class="inline-block size-2.5 rounded-sm bg-amber-500" aria-hidden="true"></span>
+          Non-client guest
+        </span>
+      )}
+    </div>
+  </div>
+
+  {!hasAnyActivity ? (
+    <div class="flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--color-line)] bg-white/60 px-4 text-center">
+      <p class="text-sm font-semibold text-[var(--color-ink)]">No activity in this date window yet</p>
+      <p class="mt-1 max-w-sm text-xs text-[var(--color-ink-muted)]">
+        Views, lightbox photo views, favorites, and downloads from clients and guests will appear here automatically.
+      </p>
+    </div>
+  ) : (
+    <div>
+      <div
+        class="flex h-44 items-end gap-[3px] rounded-xl border border-[var(--color-line)]/80 bg-white/75 px-3 pb-2 pt-4"
+        role="img"
+        aria-label={`Daily activity chart showing ${totalEvents.toLocaleString()} total events across ${series.length} days`}
+      >
+        {series.map((day) => {
+          const totalPct = day.total > 0 ? Math.max(6, Math.round((day.total / maxTotal) * 100)) : 0;
+          const clientPct = day.total > 0 ? Math.round((day.clientEvents / day.total) * 100) : 0;
+          const guestPct = day.total > 0 ? 100 - clientPct : 0;
+          const tooltip = [
+            `${day.label}: ${day.total.toLocaleString()} ${day.total === 1 ? "event" : "events"}`,
+            `${day.galleryViews} gallery visits · ${day.photoViews} photo views · ${day.favorites} favorites · ${day.downloads} downloads`,
+            `${day.clientEvents} client · ${day.guestEvents} non-client`,
+          ].join("\n");
+          return (
+            <div
+              class="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end"
+              title={tooltip}
+            >
+              {day.total > 0 ? (
+                <div
+                  class="flex w-full max-w-[1.5rem] flex-col justify-end overflow-hidden rounded-t-sm transition-opacity group-hover:opacity-85"
+                  style={`height: ${totalPct}%`}
+                >
+                  {day.guestEvents > 0 && (
+                    <div
+                      class="w-full bg-amber-500/90"
+                      style={`height: ${guestPct}%`}
+                    />
+                  )}
+                  {day.clientEvents > 0 && (
+                    <div
+                      class="w-full bg-teal-700"
+                      style={`height: ${clientPct}%`}
+                    />
+                  )}
+                </div>
+              ) : (
+                <div class="h-[2px] w-full max-w-[1.5rem] rounded-full bg-[var(--color-line)]/80" />
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div class="mt-2 flex items-center justify-between text-[11px] font-medium text-[var(--color-ink-muted)]">
+        <span>{firstLabel}</span>
+        <span>{midLabel}</span>
+        <span>{lastLabel}</span>
+      </div>
+
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-line)]/70 pt-2.5 text-xs text-[var(--color-ink-muted)]">
+        <span>
+          <strong class="font-semibold text-[var(--color-ink)]">{totalEvents.toLocaleString()}</strong>{" "}
+          tracked actions in window
+        </span>
+        {peakDay && peakDay.total > 0 && (
+          <span>
+            Peak day:{" "}
+            <strong class="font-semibold text-[var(--color-ink)]">{peakDay.label}</strong>{" "}
+            ({peakDay.total.toLocaleString()})
+          </span>
+        )}
+      </div>
+    </div>
+  )}
+</div>
