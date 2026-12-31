@@ -1,4 +1,10 @@
 import {
+  createFavoriteSync,
+  type FavoriteList as ClientFavoriteList,
+  type FavoriteSaveRequest,
+  type FavoriteSaveResult,
+} from "../lib/favorite-sync";
+import {
   parseGallerySortMode,
   sortGalleryPhotos,
   type GallerySortMode,
@@ -17,12 +23,6 @@ type ClientPhoto = {
   createdAt?: string | null;
   hiddenByClient: boolean;
   hiddenByPhotographer: boolean;
-};
-
-type ClientFavoriteList = {
-  id: string;
-  name: string;
-  photoIds: string[];
 };
 
 type ClientScene = {
@@ -86,10 +86,6 @@ function formatBytesClient(bytes: number): string {
   return `${value.toFixed(digits)} ${units[idx]}`;
 }
 
-const HEART_OUTLINE_PATH =
-  '<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
-const HEART_FILLED_PATH =
-  '<svg class="size-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
 const EYE_PATH =
   '<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_PATH =
@@ -102,6 +98,17 @@ function triggerFileDownload(url: string): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
+}
+
+type TileControls = {
+  badge: HTMLElement | null;
+  favBtn: HTMLButtonElement | null;
+  hideBtn: HTMLButtonElement | null;
+  rendered: string;
+};
+
+function setText(el: HTMLElement | null, text: string): void {
+  if (el && el.textContent !== text) el.textContent = text;
 }
 
 function initClientGallery(): void {
@@ -122,9 +129,17 @@ function initClientGallery(): void {
     state.photos.map((p) => [p.id, p]),
   );
   const tileMap = new Map<string, HTMLElement>();
+  const tileControlsMap = new Map<string, TileControls>();
   root.querySelectorAll<HTMLElement>("[data-photo-tile]").forEach((tile) => {
     const id = tile.dataset.photoTile;
-    if (id) tileMap.set(id, tile);
+    if (!id) return;
+    tileMap.set(id, tile);
+    tileControlsMap.set(id, {
+      badge: tile.querySelector<HTMLElement>("[data-tile-hidden-badge]"),
+      favBtn: tile.querySelector<HTMLButtonElement>("[data-fav-toggle]"),
+      hideBtn: tile.querySelector<HTMLButtonElement>("[data-hide-toggle]"),
+      rendered: "",
+    });
   });
 
   let activeTab = "all";
@@ -161,6 +176,10 @@ function initClientGallery(): void {
   const emptyState = root.querySelector<HTMLElement>("[data-empty-state]");
   const emptyTitle = root.querySelector<HTMLElement>("[data-empty-title]");
   const emptyBody = root.querySelector<HTMLElement>("[data-empty-body]");
+  const sceneCountEls = Array.from(
+    root.querySelectorAll<HTMLElement>("[data-count-scene]"),
+  );
+  const favoritesError = root.querySelector<HTMLElement>("[data-favorites-error]");
 
   // Lightbox elements
   const lightbox = root.querySelector<HTMLElement>("[data-lightbox]");
@@ -281,34 +300,48 @@ function initClientGallery(): void {
 
   function updateFavoritesSelect(): void {
     if (!favoritesSelect) return;
-    favoritesSelect.innerHTML = "";
-    if (state.favoriteLists.length === 0) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "Favorites (0)";
-      favoritesSelect.appendChild(opt);
-      return;
-    }
-
     const active = getActiveList();
     if (active) activeListId = active.id;
 
-    for (const list of state.favoriteLists) {
-      const opt = document.createElement("option");
-      opt.value = list.id;
-      opt.textContent = `${list.name} (${list.photoIds.length})`;
-      opt.selected = list.id === activeListId;
-      favoritesSelect.appendChild(opt);
+    const options =
+      state.favoriteLists.length === 0
+        ? [{ value: "", label: "Favorites (0)" }]
+        : state.favoriteLists.map((list) => ({
+            value: list.id,
+            label: `${list.name} (${list.photoIds.length})`,
+          }));
+
+    // Update in place so background saves don't close an open dropdown.
+    while (favoritesSelect.options.length > options.length) {
+      favoritesSelect.remove(favoritesSelect.options.length - 1);
     }
+    options.forEach(({ value, label }, i) => {
+      let opt = favoritesSelect.options[i];
+      if (!opt) {
+        opt = document.createElement("option");
+        favoritesSelect.appendChild(opt);
+      }
+      if (opt.value !== value) opt.value = value;
+      setText(opt, label);
+    });
+
+    const selected = active?.id ?? "";
+    if (favoritesSelect.value !== selected) favoritesSelect.value = selected;
   }
 
   function updateTileControls(photo: ClientPhoto, favSet: Set<string>): void {
     const tile = tileMap.get(photo.id);
-    if (!tile) return;
+    const controls = tileControlsMap.get(photo.id);
+    if (!tile || !controls) return;
 
+    const isFav = favSet.has(photo.id);
+    const rendered = `${isFav ? 1 : 0}${photo.hiddenByClient ? 1 : 0}`;
+    if (controls.rendered === rendered) return;
+    controls.rendered = rendered;
+
+    const { badge, favBtn, hideBtn } = controls;
     tile.dataset.hiddenClient = photo.hiddenByClient ? "1" : "0";
 
-    const badge = tile.querySelector<HTMLElement>("[data-tile-hidden-badge]");
     if (badge) {
       badge.hidden = !isPhotoInHiddenTab(photo);
       badge.textContent = photo.hiddenByPhotographer
@@ -316,21 +349,14 @@ function initClientGallery(): void {
         : "Hidden from guests";
     }
 
-    const favBtn = tile.querySelector<HTMLButtonElement>("[data-fav-toggle]");
     if (favBtn) {
-      const isFav = favSet.has(photo.id);
       favBtn.setAttribute("aria-pressed", isFav ? "true" : "false");
       favBtn.setAttribute(
         "aria-label",
         isFav ? "Remove from Favorites" : "Add to Favorites",
       );
-      favBtn.className = isFav
-        ? "flex size-9 items-center justify-center rounded-full bg-rose-600 text-white backdrop-blur-sm transition"
-        : "flex size-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/70";
-      favBtn.innerHTML = isFav ? HEART_FILLED_PATH : HEART_OUTLINE_PATH;
     }
 
-    const hideBtn = tile.querySelector<HTMLButtonElement>("[data-hide-toggle]");
     if (hideBtn) {
       hideBtn.setAttribute("aria-pressed", photo.hiddenByClient ? "true" : "false");
       const label = photo.hiddenByClient
@@ -362,31 +388,32 @@ function initClientGallery(): void {
       const show = matchesTab(photo, activeTab, favSet);
       const tile = tileMap.get(photo.id);
       if (tile) {
-        tile.hidden = !show;
+        if (tile.hidden === show) tile.hidden = !show;
         updateTileControls(photo, favSet);
       }
       if (show) visibleInActiveTab += 1;
     }
 
-    if (countAllEl) countAllEl.textContent = String(mainCount);
-    if (countFavEl) countFavEl.textContent = String(favSet.size);
-    if (countHiddenEl) countHiddenEl.textContent = String(hiddenCount);
+    setText(countAllEl, String(mainCount));
+    setText(countFavEl, String(favSet.size));
+    setText(countHiddenEl, String(hiddenCount));
 
-    root.querySelectorAll<HTMLElement>("[data-count-scene]").forEach((el) => {
+    sceneCountEls.forEach((el) => {
       const sid = el.dataset.countScene;
-      if (sid) el.textContent = String(sceneCounts.get(sid) ?? 0);
+      if (sid) setText(el, String(sceneCounts.get(sid) ?? 0));
     });
 
     tabButtons.forEach((btn) => {
-      const isSelected = btn.dataset.filterTab === activeTab;
-      btn.setAttribute("aria-selected", isSelected ? "true" : "false");
+      const isSelected = btn.dataset.filterTab === activeTab ? "true" : "false";
+      if (btn.getAttribute("aria-selected") !== isSelected) {
+        btn.setAttribute("aria-selected", isSelected);
+      }
     });
 
     if (hiddenBanner) hiddenBanner.hidden = activeTab !== "hidden";
     if (favoritesBanner) favoritesBanner.hidden = activeTab !== "favorites";
-    if (activeListTitleEl) {
-      activeListTitleEl.textContent = getActiveList()?.name ?? "Favorites";
-    }
+    photoGrid?.toggleAttribute("data-favorites-view", activeTab === "favorites");
+    setText(activeListTitleEl, getActiveList()?.name ?? "Favorites");
 
     if (emptyState) {
       emptyState.hidden = visibleInActiveTab > 0;
@@ -413,6 +440,7 @@ function initClientGallery(): void {
   }
 
   // --- Lightbox ---
+  let preloadedAroundId: string | null = null;
   function preloadImage(photoId: string | undefined): void {
     if (!photoId) return;
     const img = new Image();
@@ -450,18 +478,18 @@ function initClientGallery(): void {
 
     const favSet = getActiveFavoriteSet();
     const isFav = favSet.has(photo.id);
-    if (lbFavBtn) {
-      lbFavBtn.setAttribute("aria-pressed", isFav ? "true" : "false");
+    const pressed = isFav ? "true" : "false";
+    if (lbFavBtn && lbFavBtn.getAttribute("aria-pressed") !== pressed) {
+      lbFavBtn.setAttribute("aria-pressed", pressed);
       lbFavBtn.className = isFav
         ? "inline-flex min-h-10 items-center gap-2 rounded-full bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"
         : "inline-flex min-h-10 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20";
-      const svg = lbFavBtn.querySelector("svg");
-      if (svg) svg.outerHTML = isFav ? HEART_FILLED_PATH : HEART_OUTLINE_PATH;
+      lbFavBtn
+        .querySelector("svg")
+        ?.setAttribute("fill", isFav ? "currentColor" : "none");
     }
-    if (lbFavLabel) {
-      const listName = getActiveList()?.name ?? "Favorites";
-      lbFavLabel.textContent = isFav ? `Saved in ${listName}` : `Favorite`;
-    }
+    const listName = getActiveList()?.name ?? "Favorites";
+    setText(lbFavLabel, isFav ? `Saved in ${listName}` : `Favorite`);
 
     if (lbHideBtn) {
       lbHideBtn.hidden = !state.canHide || photo.hiddenByPhotographer;
@@ -483,7 +511,8 @@ function initClientGallery(): void {
     }
 
     // Preload adjacent web-res images for instant next/prev navigation.
-    if (idx >= 0 && list.length > 1) {
+    if (idx >= 0 && list.length > 1 && preloadedAroundId !== photo.id) {
+      preloadedAroundId = photo.id;
       const nextIdx = (idx + 1) % list.length;
       const prevIdx = (idx - 1 + list.length) % list.length;
       preloadImage(list[nextIdx]?.id);
@@ -504,6 +533,7 @@ function initClientGallery(): void {
   function closeLightbox(): void {
     if (!lightbox) return;
     lightboxPhotoId = null;
+    preloadedAroundId = null;
     lightbox.hidden = true;
     document.body.style.overflow = "";
     lastFocusedEl?.focus();
@@ -587,15 +617,6 @@ function initClientGallery(): void {
   async function refreshDownloadManifest(): Promise<void> {
     if (!downloadModal || !dlScopeSelect || !dlStatusEl || !dlPartsEl) return;
     const seq = ++manifestRequestSeq;
-    const scopeVal = dlScopeSelect.value || "gallery";
-
-    const params = new URLSearchParams();
-    params.set("size", selectedDownloadSize);
-    if (scopeVal.startsWith("scene:")) {
-      params.set("sceneId", scopeVal.slice("scene:".length));
-    } else if (scopeVal.startsWith("favorites:")) {
-      params.set("listId", scopeVal.slice("favorites:".length));
-    }
 
     dlStatusEl.textContent = "Calculating archive size…";
     if (dlErrorEl) {
@@ -603,6 +624,29 @@ function initClientGallery(): void {
       dlErrorEl.textContent = "";
     }
     dlPartsEl.innerHTML = "";
+
+    // The archive is built server-side, so let pending favorite saves land first.
+    if (favoriteSync.hasPending()) {
+      await favoriteSync.settled();
+      if (seq !== manifestRequestSeq) return;
+    }
+    const favoritesPrefix = "favorites:";
+    let scopeVal = dlScopeSelect.value || "gallery";
+    if (scopeVal.startsWith(favoritesPrefix)) {
+      scopeVal =
+        favoritesPrefix +
+        favoriteSync.resolveListId(scopeVal.slice(favoritesPrefix.length));
+    }
+    populateDownloadScopeOptions(scopeVal);
+    scopeVal = dlScopeSelect.value || "gallery";
+
+    const params = new URLSearchParams();
+    params.set("size", selectedDownloadSize);
+    if (scopeVal.startsWith("scene:")) {
+      params.set("sceneId", scopeVal.slice("scene:".length));
+    } else if (scopeVal.startsWith(favoritesPrefix)) {
+      params.set("listId", scopeVal.slice(favoritesPrefix.length));
+    }
 
     try {
       const res = await fetch(`${apiBase}/download/manifest?${params.toString()}`, {
@@ -782,55 +826,102 @@ function initClientGallery(): void {
   }
 
   // --- Server Actions ---
-  async function toggleFavorite(photoId: string): Promise<void> {
-    if (state.requiresEmailForFavorites) {
-      openGuestEmailModal(() => toggleFavorite(photoId));
-      return;
-    }
+  let favoritesErrorTimer: number | undefined;
+  function showFavoritesError(message: string): void {
+    if (!favoritesError) return;
+    favoritesError.textContent = message;
+    favoritesError.hidden = false;
+    window.clearTimeout(favoritesErrorTimer);
+    favoritesErrorTimer = window.setTimeout(() => {
+      favoritesError.hidden = true;
+    }, 4000);
+  }
 
+  async function saveFavorite(
+    request: FavoriteSaveRequest,
+  ): Promise<FavoriteSaveResult> {
     const res = await fetch(`${apiBase}/favorites/toggle`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify({
-        photoId,
-        listId: getActiveList()?.id ?? undefined,
-      }),
+      body: JSON.stringify(request),
+      // Let the save finish even if the visitor leaves the page right away.
+      keepalive: true,
     });
 
-    if (res.status === 401) {
-      state.requiresEmailForFavorites = true;
-      openGuestEmailModal(() => toggleFavorite(photoId));
-      return;
-    }
-    if (!res.ok) return;
+    if (res.status === 401) return { status: "unauthorized" };
+    if (!res.ok) return { status: "error" };
 
     const data = (await res.json()) as {
       ok?: boolean;
       list?: { id: string; name: string };
-      photoId?: string;
       favorited?: boolean;
     };
-    if (!data.ok || !data.list) return;
+    if (!data.ok || !data.list) return { status: "error" };
 
-    let list = state.favoriteLists.find((l) => l.id === data.list!.id);
+    return {
+      status: "saved",
+      list: data.list,
+      favorited: Boolean(data.favorited),
+    };
+  }
+
+  function retryFavoriteAfterEmail(
+    photoId: string,
+    favorited: boolean,
+    listId?: string,
+  ): void {
+    openGuestEmailModal(async () => {
+      const previous = state.favoriteLists.find((l) => l.id === listId);
+      if (previous) activeListId = previous.id;
+      setFavorite(photoId, favorited);
+    });
+  }
+
+  const favoriteSync = createFavoriteSync({
+    save: saveFavorite,
+    onChange: renderGridAndCounts,
+    onListCreated: (list, provisionalId) => {
+      if (activeListId === provisionalId) activeListId = list.id;
+    },
+    onListDiscarded: (list) => {
+      state.favoriteLists = state.favoriteLists.filter((l) => l !== list);
+      if (activeListId === list.id) {
+        activeListId = state.favoriteLists[0]?.id ?? null;
+      }
+      renderGridAndCounts();
+    },
+    onFailure: ({ list, photoId, favorited, reason }) => {
+      if (reason === "unauthorized") {
+        state.requiresEmailForFavorites = true;
+        retryFavoriteAfterEmail(photoId, favorited, list.id);
+        return;
+      }
+      showFavoritesError("Couldn't save that favorite. Please try again.");
+    },
+  });
+
+  function setFavorite(photoId: string, favorited: boolean): void {
+    let list = getActiveList();
     if (!list) {
-      list = { id: data.list.id, name: data.list.name, photoIds: [] };
+      if (!favorited) return;
+      list = favoriteSync.createProvisionalList();
       state.favoriteLists.push(list);
       activeListId = list.id;
     }
-
-    if (data.favorited) {
-      if (!list.photoIds.includes(photoId)) {
-        list.photoIds.push(photoId);
-      }
-    } else {
-      list.photoIds = list.photoIds.filter((id) => id !== photoId);
-    }
-
+    favoriteSync.set(list, photoId, favorited);
     renderGridAndCounts();
+  }
+
+  function toggleFavorite(photoId: string): void {
+    const favorited = !getActiveList()?.photoIds.includes(photoId);
+    if (state.requiresEmailForFavorites) {
+      retryFavoriteAfterEmail(photoId, favorited, getActiveList()?.id);
+      return;
+    }
+    setFavorite(photoId, favorited);
   }
 
   async function toggleHidePhoto(photoId: string): Promise<void> {
@@ -938,7 +1029,7 @@ function initClientGallery(): void {
     const favBtn = target.closest<HTMLButtonElement>("[data-fav-toggle]");
     if (favBtn?.dataset.favToggle) {
       event.stopPropagation();
-      void toggleFavorite(favBtn.dataset.favToggle);
+      toggleFavorite(favBtn.dataset.favToggle);
       return;
     }
 
@@ -969,7 +1060,7 @@ function initClientGallery(): void {
   lbPrev?.addEventListener("click", () => stepLightbox(-1));
   lbNext?.addEventListener("click", () => stepLightbox(1));
   lbFavBtn?.addEventListener("click", () => {
-    if (lightboxPhotoId) void toggleFavorite(lightboxPhotoId);
+    if (lightboxPhotoId) toggleFavorite(lightboxPhotoId);
   });
   lbHideBtn?.addEventListener("click", () => {
     if (lightboxPhotoId) void toggleHidePhoto(lightboxPhotoId);
@@ -1042,8 +1133,9 @@ function initClientGallery(): void {
       event.preventDefault();
       stepLightbox(1);
     } else if (event.key.toLowerCase() === "f") {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       event.preventDefault();
-      void toggleFavorite(lightboxPhotoId);
+      if (!event.repeat) toggleFavorite(lightboxPhotoId);
     } else if (event.key.toLowerCase() === "h" && state.canHide) {
       event.preventDefault();
       void toggleHidePhoto(lightboxPhotoId);
@@ -1056,6 +1148,9 @@ function initClientGallery(): void {
     const formData = new FormData(newListForm);
     const name = String(formData.get("name") ?? "").trim();
     if (!name) return;
+
+    // A default list still being created would otherwise resolve to this new one.
+    await favoriteSync.settled();
 
     const res = await fetch(`${apiBase}/favorites/lists`, {
       method: "POST",

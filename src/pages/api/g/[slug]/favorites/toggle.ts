@@ -18,7 +18,8 @@ import { createId } from "../../../../../lib/id";
 import { getAppContext } from "../../../../../lib/request";
 
 /**
- * Toggle a photo inside a visitor's named Favorites list.
+ * Add or remove a photo inside a visitor's named Favorites list.
+ * An explicit `favorited` boolean sets that state idempotently; omitting it toggles.
  * Auto-creates a default "Favorites" list if the visitor doesn't have one yet.
  */
 export const POST: APIRoute = async (context) => {
@@ -42,68 +43,88 @@ export const POST: APIRoute = async (context) => {
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  // Resolve an email-backed visitor record (or create studio preview visitor for Admin).
-  let visitorId: string | null = null;
-  if (viewer.session?.vid) {
-    const existingVisitor = await db.query.galleryVisitors.findFirst({
+  const body = ((await context.request.json().catch(() => null)) ?? {}) as {
+    photoId?: unknown;
+    listId?: unknown;
+    favorited?: unknown;
+  };
+  const photoId = typeof body.photoId === "string" ? body.photoId.trim() : "";
+  const requestedListId =
+    typeof body.listId === "string" ? body.listId.trim() : "";
+  const requestedState =
+    typeof body.favorited === "boolean" ? body.favorited : null;
+
+  const findPhoto = () =>
+    photoId
+      ? db.query.photos.findFirst({
+          where: and(eq(photos.id, photoId), eq(photos.galleryId, gallery.id)),
+          columns: { id: true, hiddenByPhotographer: true, hiddenByClient: true },
+        })
+      : undefined;
+
+  const findList = (visitorId: string) =>
+    db.query.favoriteLists.findFirst({
       where: and(
-        eq(galleryVisitors.id, viewer.session.vid),
-        eq(galleryVisitors.galleryId, gallery.id),
+        requestedListId ? eq(favoriteLists.id, requestedListId) : undefined,
+        eq(favoriteLists.galleryId, gallery.id),
+        eq(favoriteLists.visitorId, visitorId),
       ),
-      columns: { id: true },
+      columns: { id: true, name: true },
+      orderBy: asc(favoriteLists.createdAt),
     });
-    visitorId = existingVisitor?.id ?? null;
-  }
+
+  // Resolve an email-backed visitor record (or create studio preview visitor for Admin).
+  // Lookups are independent, so they run together to save database round trips.
+  const sessionVisitorId = viewer.session?.vid;
+  const [existingVisitor, photo, sessionList] = await Promise.all([
+    sessionVisitorId
+      ? db.query.galleryVisitors.findFirst({
+          where: and(
+            eq(galleryVisitors.id, sessionVisitorId),
+            eq(galleryVisitors.galleryId, gallery.id),
+          ),
+          columns: { id: true },
+        })
+      : undefined,
+    findPhoto(),
+    sessionVisitorId && photoId ? findList(sessionVisitorId) : undefined,
+  ]);
+
+  let visitorId: string | null = existingVisitor?.id ?? null;
+  let targetList = visitorId ? sessionList : undefined;
+
   if (!visitorId && viewer.isAdmin) {
-    const adminVisitor = await upsertGalleryVisitor(db, {
-      galleryId: gallery.id,
-      email:
-        normalizeEmail(viewer.adminEmail) ??
-        fallbackClientVisitorEmail(gallery.id),
-      name: viewer.adminName ?? "Studio Admin",
-      role: "client",
-    });
+    const adminEmail =
+      normalizeEmail(viewer.adminEmail) ?? fallbackClientVisitorEmail(gallery.id);
+    const adminVisitor =
+      (await db.query.galleryVisitors.findFirst({
+        where: and(
+          eq(galleryVisitors.galleryId, gallery.id),
+          eq(galleryVisitors.email, adminEmail),
+        ),
+        columns: { id: true },
+      })) ??
+      (await upsertGalleryVisitor(db, {
+        galleryId: gallery.id,
+        email: adminEmail,
+        name: viewer.adminName ?? "Studio Admin",
+        role: "client",
+      }));
     visitorId = adminVisitor.id;
+    if (photo) targetList = await findList(visitorId);
   }
 
   if (!visitorId) {
     return Response.json({ error: "email_required" }, { status: 401 });
   }
 
-  const body = (await context.request.json().catch(() => ({}))) as {
-    photoId?: unknown;
-    listId?: unknown;
-  };
-  const photoId = typeof body.photoId === "string" ? body.photoId.trim() : "";
-  const requestedListId =
-    typeof body.listId === "string" ? body.listId.trim() : "";
-
   if (!photoId) {
     return Response.json({ error: "invalid_photo" }, { status: 400 });
   }
 
-  const photo = await db.query.photos.findFirst({
-    where: and(eq(photos.id, photoId), eq(photos.galleryId, gallery.id)),
-  });
   if (!photo || !canRoleViewPhoto(photo, viewer.effectiveRole)) {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
-
-  let targetList = requestedListId
-    ? await db.query.favoriteLists.findFirst({
-        where: and(
-          eq(favoriteLists.id, requestedListId),
-          eq(favoriteLists.galleryId, gallery.id),
-          eq(favoriteLists.visitorId, visitorId),
-        ),
-      })
-    : await db.query.favoriteLists.findFirst({
-        where: and(
-          eq(favoriteLists.galleryId, gallery.id),
-          eq(favoriteLists.visitorId, visitorId),
-        ),
-        orderBy: asc(favoriteLists.createdAt),
-      });
 
   if (requestedListId && !targetList) {
     return Response.json({ error: "list_not_found" }, { status: 404 });
@@ -121,39 +142,40 @@ export const POST: APIRoute = async (context) => {
         createdAt: now,
         updatedAt: now,
       })
-      .returning();
+      .returning({ id: favoriteLists.id, name: favoriteLists.name });
     targetList = created!;
   }
 
-  const existingItem = await db.query.favoriteItems.findFirst({
-    where: and(
-      eq(favoriteItems.listId, targetList.id),
-      eq(favoriteItems.photoId, photo.id),
-    ),
-  });
+  const itemMatch = and(
+    eq(favoriteItems.listId, targetList.id),
+    eq(favoriteItems.photoId, photo.id),
+  );
 
-  let favorited: boolean;
-  if (existingItem) {
-    await db
-      .delete(favoriteItems)
-      .where(eq(favoriteItems.id, existingItem.id));
-    favorited = false;
-  } else {
-    await db
-      .insert(favoriteItems)
-      .values({
-        id: createId(),
-        listId: targetList.id,
-        photoId: photo.id,
-      })
-      .onConflictDoNothing();
-    favorited = true;
+  let favorited = requestedState;
+  if (favorited === null) {
+    const existingItem = await db.query.favoriteItems.findFirst({
+      where: itemMatch,
+      columns: { id: true },
+    });
+    favorited = !existingItem;
   }
 
-  await db
-    .update(favoriteLists)
-    .set({ updatedAt: new Date() })
-    .where(eq(favoriteLists.id, targetList.id));
+  await db.batch([
+    favorited
+      ? db
+          .insert(favoriteItems)
+          .values({
+            id: createId(),
+            listId: targetList.id,
+            photoId: photo.id,
+          })
+          .onConflictDoNothing()
+      : db.delete(favoriteItems).where(itemMatch),
+    db
+      .update(favoriteLists)
+      .set({ updatedAt: new Date() })
+      .where(eq(favoriteLists.id, targetList.id)),
+  ]);
 
   return Response.json({
     ok: true,
