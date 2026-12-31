@@ -1401,14 +1401,14 @@ function initStoryBuilder(): void {
       const card = el(
         "div",
         [
-          "group relative overflow-hidden rounded-none border bg-white transition",
+          "group relative flex flex-col rounded-none border bg-white transition",
           usedCount > 0 || isCover
             ? "border-[var(--color-ink)]"
             : "border-[var(--color-line)] hover:border-[var(--color-ink)]/60",
         ].join(" "),
       );
 
-      const pickBtn = el("button", "block w-full cursor-pointer text-left");
+      const pickBtn = el("button", "block w-full shrink-0 cursor-pointer text-left");
       pickBtn.type = "button";
       pickBtn.title =
         pickerTarget.kind === "auto" && usedCount > 0
@@ -1416,7 +1416,7 @@ function initStoryBuilder(): void {
           : `Add ${photo.filename} to story · ${orientationText} (${photo.width}×${photo.height})`;
       pickBtn.addEventListener("click", () => handlePickerPhotoClick(photo));
 
-      const frame = el("div", "editor-photo-frame aspect-[4/3]");
+      const frame = el("div", "editor-photo-frame aspect-[4/3] w-full");
       const stage = el("div", "editor-photo-stage");
       const img = el(
         "img",
@@ -1466,7 +1466,7 @@ function initStoryBuilder(): void {
 
       const footer = el(
         "div",
-        "flex items-center justify-between gap-1 px-1.5 py-1",
+        "flex shrink-0 items-center justify-between gap-1 px-1.5 py-1",
       );
       const label = el(
         "span",
