@@ -1,9 +1,7 @@
 ---
-import { desc, eq, sql } from "drizzle-orm";
 import Icon from "../../components/Icon.astro";
-import { galleries, galleryVisitors, photos } from "../../db/schema";
 import AppLayout from "../../layouts/AppLayout.astro";
-import { formatBytes } from "../../lib/galleries";
+import { formatBytes, selectStudioGalleriesWithStats } from "../../lib/galleries";
 import { resolveError, resolveNotice } from "../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 import {
@@ -18,35 +16,7 @@ const { db, studio, bucket } = auth;
 const studioName = resolveStudioName(studio);
 const sectionLabel = resolveGallerySectionLabel(studio);
 
-const studioGalleries = await db
-  .select({
-    id: galleries.id,
-    slug: galleries.slug,
-    title: galleries.title,
-    subtitle: galleries.subtitle,
-    coverPhotoId: galleries.coverPhotoId,
-    eventDate: galleries.eventDate,
-    status: galleries.status,
-    privacyMode: galleries.privacyMode,
-    storageClass: galleries.storageClass,
-    expiresAt: galleries.expiresAt,
-    photoCount: sql<number>`(
-      select count(*)::int from ${photos}
-      where ${photos.galleryId} = ${galleries.id}
-    )`,
-    totalBytes: sql<number>`(
-      select coalesce(sum(${photos.fullBytes} + ${photos.webBytes} + ${photos.thumbBytes}), 0)::bigint
-      from ${photos}
-      where ${photos.galleryId} = ${galleries.id}
-    )`,
-    visitorCount: sql<number>`(
-      select count(*)::int from ${galleryVisitors}
-      where ${galleryVisitors.galleryId} = ${galleries.id}
-    )`,
-  })
-  .from(galleries)
-  .where(eq(galleries.studioId, studio.id))
-  .orderBy(desc(galleries.eventDate), desc(galleries.createdAt));
+const studioGalleries = await selectStudioGalleriesWithStats(db, studio.id);
 
 const activeCount = studioGalleries.filter((g) => g.status === "active").length;
 const archivedCount = studioGalleries.filter((g) => g.status === "archived").length;

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildSecretsUpload } from "../scripts/push-secrets.mjs";
+import { createDb } from "../src/db";
 import { resolveAppBrand } from "../src/lib/app-brand";
+import { selectStudioGalleriesWithStats } from "../src/lib/galleries";
 import {
   isLocalDevAuthBypassActive,
   isLoopbackHost,
@@ -40,6 +42,17 @@ import {
   pluralizeSectionLabel,
   resolveGallerySectionLabel,
 } from "../src/lib/studio";
+
+test("gallery dashboard stats correlate subqueries to the outer gallery", () => {
+  const db = createDb("postgresql://user:pass@localhost/test");
+  const { sql, params } = selectStudioGalleriesWithStats(db, "studio_1").toSQL();
+
+  const photoMatches = sql.match(/"photos"\."gallery_id" = "galleries"\."id"/g);
+  assert.equal(photoMatches?.length, 2);
+  assert.match(sql, /"gallery_visitors"\."gallery_id" = "galleries"\."id"/);
+  assert.doesNotMatch(sql, /= "id"/);
+  assert.deepEqual(params, ["studio_1"]);
+});
 
 test("brand helpers normalize hex colors and resolve defaults", () => {
   assert.equal(normalizeHexColor("#ABC"), "#aabbcc");
