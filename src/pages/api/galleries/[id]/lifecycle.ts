@@ -6,6 +6,7 @@ import {
   restoreAndExtendGallery,
 } from "../../../../lib/archival";
 import { isDemoUserEmail } from "../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../lib/media-cache";
 import { requirePhotographer } from "../../../../lib/request";
 
 /**
@@ -15,7 +16,7 @@ import { requirePhotographer } from "../../../../lib/request";
  */
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
-  const { user, studio, db, env } = await requirePhotographer(context);
+  const { user, studio, db, env, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return context.redirect("/login");
   }
@@ -38,6 +39,7 @@ export const POST: APIRoute = async (context) => {
 
   if (action === "archive_now") {
     const result = await archiveGalleryNow(db, env, existing);
+    await invalidateGalleryMediaCache(existing.id, kv);
     const notice =
       !result.r2.configured && result.r2.skipped > 0
         ? "gallery_archived_r2_skipped"
@@ -50,6 +52,7 @@ export const POST: APIRoute = async (context) => {
       extendMonths: 12,
       restoreStorage: true,
     });
+    await invalidateGalleryMediaCache(existing.id, kv);
     const notice =
       result.r2 && !result.r2.configured && result.r2.skipped > 0
         ? "gallery_restored_r2_skipped"

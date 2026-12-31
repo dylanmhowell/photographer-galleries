@@ -2,12 +2,13 @@ import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { galleries, photos } from "../../../../db/schema";
 import { isDemoUserEmail } from "../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../lib/media-cache";
 import { photoObjectKey } from "../../../../lib/r2";
 import { requirePhotographer } from "../../../../lib/request";
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
-  const { user, studio, db, env, bucket } = await requirePhotographer(context);
+  const { user, studio, db, env, bucket, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return context.redirect("/login");
   }
@@ -46,5 +47,6 @@ export const POST: APIRoute = async (context) => {
   }
 
   await db.delete(galleries).where(eq(galleries.id, gallery.id));
+  await invalidateGalleryMediaCache(gallery.id, kv);
   return context.redirect("/app?notice=gallery_deleted");
 };

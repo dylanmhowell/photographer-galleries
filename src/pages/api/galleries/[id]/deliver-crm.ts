@@ -8,11 +8,12 @@ import {
   resolveCrmWebhookConfig,
 } from "../../../../lib/crm-webhook";
 import { isDemoUserEmail } from "../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../lib/media-cache";
 import { requirePhotographer } from "../../../../lib/request";
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
-  const { user, studio, db, env } = await requirePhotographer(context);
+  const { user, studio, db, env, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return context.redirect("/login");
   }
@@ -94,6 +95,8 @@ export const POST: APIRoute = async (context) => {
       updatedAt: now,
     })
     .where(eq(galleries.id, gallery.id));
+
+  await invalidateGalleryMediaCache(gallery.id, kv);
 
   return context.redirect(`/app/galleries/${galleryId}?notice=crm_delivered`);
 };
