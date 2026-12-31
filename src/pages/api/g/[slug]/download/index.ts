@@ -4,6 +4,7 @@ import {
   resolveGalleryDownloadPlan,
 } from "../../../../../lib/gallery-download";
 import { getAppContext } from "../../../../../lib/request";
+import { checkEdgeRateLimit, getClientIp } from "../../../../../lib/security";
 import {
   buildDownloadArchiveFilename,
   createStoreZipStream,
@@ -23,12 +24,32 @@ export const GET: APIRoute = async (context) => {
     });
   }
 
-  const { db, env, bucket } = await getAppContext(context);
+  const { db, env, bucket, kv } = await getAppContext(context);
   if (!bucket) {
     return new Response("Media bucket unavailable", {
       status: 503,
       headers: { "Cache-Control": "private, no-store" },
     });
+  }
+
+  const ip = getClientIp(context.request);
+  const rate = await checkEdgeRateLimit(
+    kv,
+    `gallery-download:${slug}:${ip}`,
+    20,
+    15 * 60 * 1000,
+  );
+  if (!rate.allowed) {
+    return Response.json(
+      { error: "rate_limited" },
+      {
+        status: 429,
+        headers: {
+          "Cache-Control": "private, no-store",
+          "Retry-After": String(rate.retryAfterSeconds),
+        },
+      },
+    );
   }
 
   const sizeParam = context.url.searchParams.get("size");

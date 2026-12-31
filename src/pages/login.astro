@@ -4,6 +4,7 @@ import {
   DEMO_GALLERY_SLUGS,
   DEMO_PASSWORD_GALLERY_PASSWORD,
   DEMO_PASSWORD_GALLERY_PIN,
+  DEMO_PRIVATE_GALLERY_PASSCODE,
 } from "../lib/demo";
 import { isDemoLoginEnabled } from "../lib/env";
 import { resolveError, resolveNotice } from "../lib/notices";
@@ -115,7 +116,7 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
                 >
                   Private client-only gallery
                 </a>
-                {" "}— dark theme (open via demo studio admin preview)
+                {" "}— passcode <code class="rounded bg-white/80 px-1 py-0.5 text-[11px] font-semibold text-stone-800">{DEMO_PRIVATE_GALLERY_PASSCODE}</code>
               </li>
             </ul>
           </div>

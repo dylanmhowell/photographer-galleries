@@ -12,6 +12,7 @@ import {
   photoVariantContentType,
   type PhotoVariant,
 } from "../../../../lib/r2";
+import { hasAuthSessionCookie } from "../../../../lib/auth";
 import { getAppContext, requirePhotographer } from "../../../../lib/request";
 
 const VALID_VARIANTS = new Set<PhotoVariant>(["thumb", "web", "full"]);
@@ -42,14 +43,21 @@ export const GET: APIRoute = async (context) => {
   }
 
   // Check Admin ownership first; otherwise verify signed gallery session cookie.
+  // Skip Neon Auth when the request has no studio session cookie, except in
+  // local `astro dev` where LOCAL_DEV_BYPASS_AUTH can authenticate without one.
   let isAdmin = false;
-  try {
-    const auth = await requirePhotographer(context);
-    if (auth.studio && auth.studio.id === gallery.studioId) {
-      isAdmin = true;
+  const maybeAdminRequest =
+    Boolean(import.meta.env.DEV) ||
+    hasAuthSessionCookie(context.request.headers.get("cookie"));
+  if (maybeAdminRequest) {
+    try {
+      const auth = await requirePhotographer(context);
+      if (auth.studio && auth.studio.id === gallery.studioId) {
+        isAdmin = true;
+      }
+    } catch {
+      isAdmin = false;
     }
-  } catch {
-    isAdmin = false;
   }
 
   const cookieToken = context.cookies.get(gallerySessionCookieName(gallery.id))?.value;
@@ -112,14 +120,15 @@ export const GET: APIRoute = async (context) => {
   const headers = new Headers();
   headers.set(
     "Content-Type",
-    object.httpMetadata?.contentType || photoVariantContentType(rawVariant),
+    object.httpMetadata?.contentType ||
+      photoVariantContentType(rawVariant, photo.mimeType),
   );
   headers.set("Content-Length", String(object.size));
+  const cacheableStandardGallery =
+    gallery.privacyMode === "standard" && !gallery.requireGuestEmail;
   headers.set(
     "Cache-Control",
-    gallery.privacyMode === "private"
-      ? "private, no-store"
-      : "private, max-age=86400",
+    cacheableStandardGallery ? "private, max-age=86400" : "private, no-store",
   );
   if (object.etag) {
     headers.set("ETag", object.etag);

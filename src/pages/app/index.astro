@@ -30,15 +30,22 @@ const studioGalleries = await db
     privacyMode: galleries.privacyMode,
     storageClass: galleries.storageClass,
     expiresAt: galleries.expiresAt,
-    photoCount: sql<number>`count(distinct ${photos.id})::int`,
-    totalBytes: sql<number>`coalesce(sum(${photos.fullBytes} + ${photos.webBytes} + ${photos.thumbBytes}), 0)::bigint`,
-    visitorCount: sql<number>`count(distinct ${galleryVisitors.id})::int`,
+    photoCount: sql<number>`(
+      select count(*)::int from ${photos}
+      where ${photos.galleryId} = ${galleries.id}
+    )`,
+    totalBytes: sql<number>`(
+      select coalesce(sum(${photos.fullBytes} + ${photos.webBytes} + ${photos.thumbBytes}), 0)::bigint
+      from ${photos}
+      where ${photos.galleryId} = ${galleries.id}
+    )`,
+    visitorCount: sql<number>`(
+      select count(*)::int from ${galleryVisitors}
+      where ${galleryVisitors.galleryId} = ${galleries.id}
+    )`,
   })
   .from(galleries)
-  .leftJoin(photos, eq(photos.galleryId, galleries.id))
-  .leftJoin(galleryVisitors, eq(galleryVisitors.galleryId, galleries.id))
   .where(eq(galleries.studioId, studio.id))
-  .groupBy(galleries.id)
   .orderBy(desc(galleries.eventDate), desc(galleries.createdAt));
 
 const activeCount = studioGalleries.filter((g) => g.status === "active").length;

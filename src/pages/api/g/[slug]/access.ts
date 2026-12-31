@@ -116,8 +116,7 @@ export const POST: APIRoute = async (context) => {
     }
   }
 
-  const emailRequired =
-    gallery.requireGuestEmail || intent === "identify" || gallery.privacyMode === "standard";
+  const emailRequired = gallery.requireGuestEmail || intent === "identify";
   const normalizedEmail = normalizeEmail(rawEmail);
 
   if (emailRequired && !normalizedEmail) {

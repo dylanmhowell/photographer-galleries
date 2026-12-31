@@ -8,6 +8,7 @@ import {
   upsertGalleryVisitor,
   verifyClientPreAuthToken,
 } from "../../../../lib/gallery-access";
+import { isDemoLoginEnabled } from "../../../../lib/env";
 import { createGallerySessionToken } from "../../../../lib/gallery-session";
 import { getAppContext } from "../../../../lib/request";
 import {
@@ -50,7 +51,9 @@ export const POST: APIRoute = async (context) => {
     gallery.id,
     env.GALLERY_SESSION_SECRET,
   );
-  if (!hasPreAuth) {
+  // Demo deployments publish the private-gallery passcode on /login so friends
+  // can open the sample gallery without a one-time Client Link or OTP email.
+  if (!hasPreAuth && !isDemoLoginEnabled(env)) {
     return context.redirect(`${galleryPath}?error=invalid_client_link`);
   }
 

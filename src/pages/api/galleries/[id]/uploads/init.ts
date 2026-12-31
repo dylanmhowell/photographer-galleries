@@ -9,6 +9,7 @@ import {
   buildPhotoKeyPrefix,
   createR2PresignedPutUrl,
   hasPresignedR2Config,
+  normalizeOriginalImageContentType,
   photoObjectKey,
   photoVariantContentType,
   signWorkerUploadToken,
@@ -22,6 +23,7 @@ const initRequestSchema = z.object({
       z.object({
         clientFileId: z.string().min(1).max(120),
         filename: z.string().trim().min(1).max(255),
+        mimeType: z.string().trim().max(80).nullable().optional(),
         sceneId: z.string().trim().max(64).nullable().optional(),
         folderName: z.string().trim().max(120).nullable().optional(),
       }),
@@ -141,16 +143,23 @@ export const POST: APIRoute = async (context) => {
     const photoId = createId();
     const r2KeyPrefix = buildPhotoKeyPrefix(studio.id, gallery.id, photoId);
     const sceneId = await resolveSceneId(file.sceneId, file.folderName);
+    const originalMimeType = normalizeOriginalImageContentType(
+      file.mimeType,
+      file.filename,
+    );
 
     const targets: Record<PhotoVariant, { url: string; contentType: string }> = {
       thumb: { url: "", contentType: photoVariantContentType("thumb") },
       web: { url: "", contentType: photoVariantContentType("web") },
-      full: { url: "", contentType: photoVariantContentType("full") },
+      full: {
+        url: "",
+        contentType: photoVariantContentType("full", originalMimeType),
+      },
     };
 
     for (const variant of variants) {
       const key = photoObjectKey(r2KeyPrefix, variant);
-      const contentType = photoVariantContentType(variant);
+      const contentType = photoVariantContentType(variant, originalMimeType);
       if (usePresigned) {
         targets[variant] = {
           url: await createR2PresignedPutUrl({

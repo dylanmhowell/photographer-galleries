@@ -17,7 +17,10 @@ import {
 import {
   buildPhotoKeyPrefix,
   createR2PresignedPutUrl,
+  maxUploadBytesForObjectKey,
+  normalizeOriginalImageContentType,
   photoObjectKey,
+  photoVariantContentType,
   signWorkerUploadToken,
   verifyWorkerUploadToken,
 } from "../src/lib/r2";
@@ -34,6 +37,11 @@ test("createR2PresignedPutUrl builds valid SigV4 URLs for Cloudflare R2", async 
   const prefix = buildPhotoKeyPrefix("stu_1", "gal_2", "pho_3");
   const key = photoObjectKey(prefix, "full");
   assert.equal(key, "studios/stu_1/galleries/gal_2/pho_3/full.jpg");
+  assert.equal(normalizeOriginalImageContentType("image/png"), "image/png");
+  assert.equal(normalizeOriginalImageContentType("", "shot.webp"), "image/webp");
+  assert.equal(photoVariantContentType("full", "image/png"), "image/png");
+  assert.equal(maxUploadBytesForObjectKey(`${prefix}/thumb.webp`), 10_000_000);
+  assert.equal(maxUploadBytesForObjectKey(`${prefix}/full.jpg`), 200_000_000);
 
   const url = await createR2PresignedPutUrl({
     accountId: "abc123account",
