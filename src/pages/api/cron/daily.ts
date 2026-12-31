@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { runDailyArchivalCron, verifyBearerSecret } from "../../../lib/archival";
+import { isDemoLoginEnabled } from "../../../lib/env";
 import { getAppContext } from "../../../lib/request";
 
 /**
@@ -16,6 +17,13 @@ export const POST: APIRoute = async (context) => {
     return Response.json(
       { ok: false, error: auth.error },
       { status: auth.status, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  if (isDemoLoginEnabled(env)) {
+    return Response.json(
+      { ok: true, skipped: true, reason: "demo_deployment" },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   }
 

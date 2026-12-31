@@ -27,6 +27,7 @@ import {
   resolveGalleryViewer,
   verifyClientPreAuthToken,
 } from "../../lib/gallery-access";
+import { isDemoLoginEnabled } from "../../lib/env";
 import { getAppContext } from "../../lib/request";
 import {
   resolveGallerySectionLabel,
@@ -94,6 +95,8 @@ const GATE_ERRORS: Record<string, string> = {
   otp_expired: "That verification code has expired. Please request a new one.",
   otp_locked:
     "Too many incorrect attempts for that code. Please request a new verification code.",
+  otp_unavailable:
+    "Email delivery is not configured for this gallery. Ask the studio for a Client Link, or try again later.",
   rate_limited: "Too many attempts. Please wait a few minutes and try again.",
 };
 
@@ -107,6 +110,10 @@ const isArchivedForVisitor = gallery.status === "archived" && !viewer.isAdmin;
 const showGate = !isArchivedForVisitor && !viewer.canAccess;
 
 let hasClientPreAuth = false;
+const demoPrivatePasscode =
+  isDemoLoginEnabled(env) &&
+  gallery.privacyMode === "private" &&
+  Boolean(gallery.galleryPasswordHash);
 if (showGate && gallery.privacyMode === "private" && gallery.galleryPasswordHash) {
   const preAuthCookie = Astro.cookies.get(
     clientPreAuthCookieName(gallery.id),
@@ -117,6 +124,7 @@ if (showGate && gallery.privacyMode === "private" && gallery.galleryPasswordHash
     env.GALLERY_SESSION_SECRET,
   );
 }
+const showPrivatePasscodeForm = hasClientPreAuth || demoPrivatePasscode;
 
 // Only query scenes, photos, and favorites once the viewer is authorized.
 type ClientPhoto = {
@@ -291,9 +299,13 @@ if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
 }
 
 const canHidePhotos =
+  !isDemoLoginEnabled(env) &&
+  (viewer.isAdmin ||
+    (viewer.effectiveRole === "client" && gallery.clientCanHidePhotos));
+const showHiddenTab =
+  canHidePhotos ||
   viewer.isAdmin ||
-  (viewer.effectiveRole === "client" && gallery.clientCanHidePhotos);
-const showHiddenTab = canHidePhotos || (viewer.effectiveRole === "client" && hiddenCount > 0);
+  (viewer.effectiveRole === "client" && hiddenCount > 0);
 const allowWebDownload = viewer.isAdmin || gallery.allowWebDownload;
 const allowFullResDownload = viewer.isAdmin || gallery.allowFullResDownload;
 const canDownloadAny = allowWebDownload || allowFullResDownload;
@@ -451,7 +463,7 @@ const instagramUrl = studio.instagramHandle
 
           {/* PRIVATE / CLIENT-ONLY MODE */}
           {gallery.privacyMode === "private" ? (
-            hasClientPreAuth ? (
+            showPrivatePasscodeForm ? (
               <form
                 method="POST"
                 action={`/api/g/${encodeURIComponent(gallery.slug)}/passcode`}
@@ -459,10 +471,14 @@ const instagramUrl = studio.instagramHandle
               >
                 <div class="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--color-accent)]">
                   <Icon name="shield" class="size-4" />
-                  Client link verified · Step 2 of 2
+                  {hasClientPreAuth
+                    ? "Client link verified · Step 2 of 2"
+                    : "Private demo gallery"}
                 </div>
                 <p class="text-sm text-[var(--color-ink-muted)]">
-                  Enter your private gallery passcode to unlock your photos.
+                  {hasClientPreAuth
+                    ? "Enter your private gallery passcode to unlock your photos."
+                    : "Enter the demo passcode to open this private client gallery."}
                 </p>
 
                 <div class="field">
@@ -1038,7 +1054,9 @@ const instagramUrl = studio.instagramHandle
             class="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-3 text-sm"
           >
             <p class="text-[var(--color-ink-muted)]">
-              <strong class="font-semibold text-[var(--color-ink)]">Hidden photos</strong> are invisible to guests. Click the eye icon on any photo to make it visible again.
+              <strong class="font-semibold text-[var(--color-ink)]">Hidden photos</strong> are invisible to guests.{canHidePhotos
+                ? " Click the eye icon on any photo to make it visible again."
+                : ""}
             </p>
           </div>
         )}

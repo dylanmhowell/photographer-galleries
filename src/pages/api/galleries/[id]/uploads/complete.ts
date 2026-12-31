@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { galleries, photos } from "../../../../../db/schema";
 import { isDemoUserEmail } from "../../../../../lib/env";
+import { normalizeOriginalImageContentType } from "../../../../../lib/r2";
 import { requirePhotographer } from "../../../../../lib/request";
 
 const completeSchema = z.object({
@@ -12,6 +13,7 @@ const completeSchema = z.object({
         photoId: z.string().min(1).max(64),
         sceneId: z.string().min(1).max(64).nullable().optional(),
         filename: z.string().trim().min(1).max(255),
+        mimeType: z.string().trim().max(80).nullable().optional(),
         r2KeyPrefix: z.string().min(1).max(400),
         width: z.number().int().min(1).max(50_000),
         height: z.number().int().min(1).max(50_000),
@@ -84,7 +86,7 @@ export const POST: APIRoute = async (context) => {
     sceneId: p.sceneId ?? null,
     filename: p.filename,
     r2KeyPrefix: p.r2KeyPrefix,
-    mimeType: "image/jpeg",
+    mimeType: normalizeOriginalImageContentType(p.mimeType, p.filename),
     width: p.width,
     height: p.height,
     fullBytes: p.fullBytes,

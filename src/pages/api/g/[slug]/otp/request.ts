@@ -39,7 +39,7 @@ export const POST: APIRoute = async (context) => {
 
   const [ipRate, galleryRate] = await Promise.all([
     checkEdgeRateLimit(kv, `otp-req-ip:${gallery.id}:${ip}`, 5, 15 * 60 * 1000),
-    checkEdgeRateLimit(kv, `otp-req-gal:${gallery.id}`, 12, 15 * 60 * 1000),
+    checkEdgeRateLimit(kv, `otp-req-gal:${gallery.id}`, 40, 15 * 60 * 1000),
   ]);
   if (!ipRate.allowed || !galleryRate.allowed) {
     return context.redirect(`${galleryPath}?step=otp&error=rate_limited`);
@@ -82,7 +82,7 @@ export const POST: APIRoute = async (context) => {
       expiresAt: new Date(now.getTime() + OTP_TTL_MS),
     });
 
-    await sendGalleryOtpEmail({
+    const delivery = await sendGalleryOtpEmail({
       env,
       to: expectedClientEmail,
       code,
@@ -91,6 +91,9 @@ export const POST: APIRoute = async (context) => {
       studioName: resolveStudioName(gallery.studio),
       studioReplyTo: gallery.studio.contactEmail,
     });
+    if (!delivery.delivered) {
+      return context.redirect(`${galleryPath}?step=otp&error=otp_unavailable`);
+    }
   }
 
   return context.redirect(

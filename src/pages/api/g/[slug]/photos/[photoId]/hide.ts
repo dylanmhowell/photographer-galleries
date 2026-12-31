@@ -5,6 +5,7 @@ import {
   findGalleryBySlug,
   resolveGalleryViewer,
 } from "../../../../../../lib/gallery-access";
+import { isDemoLoginEnabled } from "../../../../../../lib/env";
 import { getAppContext } from "../../../../../../lib/request";
 
 /**
@@ -20,6 +21,9 @@ export const POST: APIRoute = async (context) => {
   }
 
   const { db, env } = await getAppContext(context);
+  if (isDemoLoginEnabled(env)) {
+    return Response.json({ error: "demo_readonly" }, { status: 403 });
+  }
   const gallery = await findGalleryBySlug(db, slug);
   if (!gallery) {
     return Response.json({ error: "not_found" }, { status: 404 });

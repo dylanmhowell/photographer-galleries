@@ -1,9 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db";
-import { galleries, scenes, studios } from "../db/schema";
+import { galleries, studios } from "../db/schema";
 import type { DemoPhotoArtSpec } from "./demo-images";
-import { createId, createSecretToken } from "./id";
-import { hashSecret, sha256Hex } from "./security";
 
 export const DEFAULT_DEMO_STUDIO_NAME = "Cedar & Light Photography";
 export const DEMO_STUDIO_SLUG = "demo-cedar-and-light";
@@ -318,9 +316,10 @@ export const DEMO_STUDIO_BRANDING = {
 } as const;
 
 /**
- * Lightweight fallback seeder run during demo login if `npm run seed:demo`
- * has not been run yet on the demo branch. Creates studio branding + the 3
- * representative galleries matching `DEMO_GALLERIES_SPEC` without touching R2.
+ * Lightweight fallback run during demo login if `npm run seed:demo` has not
+ * been run yet. Updates studio branding only — galleries without R2 photo
+ * objects would render as broken thumbnails, so sample galleries are created
+ * exclusively by `npm run seed:demo`.
  */
 export async function seedDemoStudioData(
   db: Db,
@@ -343,57 +342,6 @@ export async function seedDemoStudioData(
       updatedAt: new Date(),
     })
     .where(eq(studios.id, studioId));
-
-  const now = new Date();
-  for (const spec of DEMO_GALLERIES_SPEC) {
-    const existingSlug = await db.query.galleries.findFirst({
-      where: eq(galleries.slug, spec.slug),
-      columns: { id: true },
-    });
-    if (existingSlug) continue;
-
-    const galleryId = createId();
-    const expiresAt = new Date(now);
-    expiresAt.setMonth(expiresAt.getMonth() + spec.expiresInMonths);
-
-    const [clientAccessTokenHash, galleryPasswordHash, downloadPinHash] =
-      await Promise.all([
-        sha256Hex(createSecretToken()),
-        spec.password ? hashSecret(spec.password) : Promise.resolve(null),
-        spec.downloadPin ? hashSecret(spec.downloadPin) : Promise.resolve(null),
-      ]);
-
-    await db.insert(galleries).values({
-      id: galleryId,
-      studioId,
-      slug: spec.slug,
-      title: spec.title,
-      subtitle: spec.subtitle,
-      eventDate: new Date(now.getTime() - 1000 * 60 * 60 * 24 * spec.daysAgo),
-      location: spec.location,
-      status: spec.status,
-      privacyMode: spec.privacyMode,
-      theme: spec.theme,
-      requireGuestEmail: spec.requireGuestEmail,
-      galleryPasswordHash,
-      downloadPinHash,
-      clientName: spec.clientName,
-      clientEmail: spec.clientEmail,
-      clientAccessTokenHash,
-      deliveredAt: new Date(now.getTime() - 1000 * 60 * 60 * 24 * Math.max(1, spec.daysAgo - 10)),
-      expiresAt,
-    });
-
-    await db.insert(scenes).values(
-      spec.scenes.map((scene, idx) => ({
-        id: createId(),
-        galleryId,
-        name: scene.name,
-        slug: scene.slug,
-        sortOrder: idx,
-      })),
-    );
-  }
 
   return true;
 }

@@ -1,6 +1,13 @@
 import type { AppEnv } from "./env";
 import { escapeHtml } from "./security";
 
+function allowDevEmailFallback(): boolean {
+  const viteEnv = (
+    import.meta as ImportMeta & { env?: { PROD?: boolean } }
+  ).env;
+  return viteEnv?.PROD !== true;
+}
+
 export type SendOtpEmailOptions = {
   env: Pick<AppEnv, "RESEND_API_KEY" | "EMAIL_FROM" | "EMAIL_REPLY_TO">;
   to: string;
@@ -22,6 +29,12 @@ export async function sendGalleryOtpEmail(
   const formattedCode = `${opts.code.slice(0, 3)} ${opts.code.slice(3)}`;
 
   if (!apiKey) {
+    if (!allowDevEmailFallback()) {
+      console.error(
+        "RESEND_API_KEY is not configured; private gallery OTP email was not sent",
+      );
+      return { delivered: false, mode: "console" };
+    }
     console.info(
       `[DEV OTP] Gallery "${opts.galleryTitle}" (/g/${opts.gallerySlug}) -> ${opts.to}: ${opts.code}`,
     );
@@ -123,6 +136,12 @@ export async function sendGalleryExpiryReminderEmail(
   }).format(opts.expiresAt);
 
   if (!apiKey) {
+    if (!allowDevEmailFallback()) {
+      console.error(
+        "RESEND_API_KEY is not configured; gallery expiry reminder email was not sent",
+      );
+      return { delivered: false, mode: "console" };
+    }
     console.info(
       `[DEV EXPIRY REMINDER (${opts.daysRemaining}d)] Gallery "${opts.galleryTitle}" (expires ${formattedDate}) -> ${opts.to}${opts.renewalPriceLabel ? ` [Renewal: ${opts.renewalPriceLabel}]` : ""}`,
     );

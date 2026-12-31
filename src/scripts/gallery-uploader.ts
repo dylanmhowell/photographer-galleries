@@ -308,6 +308,7 @@ function initUploader(): void {
               files: batch.map((item) => ({
                 clientFileId: item.clientFileId,
                 filename: item.file.name,
+                mimeType: item.file.type || null,
                 sceneId: item.folderName ? null : selectedSceneId,
                 folderName: item.folderName,
               })),
@@ -333,6 +334,7 @@ function initUploader(): void {
           photoId: string;
           sceneId: string | null;
           filename: string;
+          mimeType: string | null;
           r2KeyPrefix: string;
           width: number;
           height: number;
@@ -366,6 +368,7 @@ function initUploader(): void {
                 photoId: target.photoId,
                 sceneId: target.sceneId,
                 filename: next.file.name,
+                mimeType: next.file.type || null,
                 r2KeyPrefix: target.r2KeyPrefix,
                 width: prepared.width,
                 height: prepared.height,

@@ -25,6 +25,7 @@ import { createId, slugify } from "../src/lib/id.ts";
 import {
   buildPhotoKeyPrefix,
   createR2PresignedPutUrl,
+  normalizeOriginalImageContentType,
   photoObjectKey,
   photoVariantContentType,
 } from "../src/lib/r2.ts";
@@ -230,6 +231,10 @@ async function main() {
 
         const photoId = createId();
         const r2KeyPrefix = buildPhotoKeyPrefix(gallery.studioId, gallery.id, photoId);
+        const originalMimeType = normalizeOriginalImageContentType(
+          null,
+          item.filename,
+        );
         const r2Base = {
           accountId: process.env.R2_ACCOUNT_ID.trim(),
           accessKeyId: process.env.R2_ACCESS_KEY_ID.trim(),
@@ -251,14 +256,18 @@ async function main() {
           createR2PresignedPutUrl({
             ...r2Base,
             key: photoObjectKey(r2KeyPrefix, "full"),
-            contentType: photoVariantContentType("full"),
+            contentType: photoVariantContentType("full", originalMimeType),
           }),
         ]);
 
         await Promise.all([
           putSigned(thumbUrl, photoVariantContentType("thumb"), thumbBuf),
           putSigned(webUrl, photoVariantContentType("web"), webBuf),
-          putSigned(fullUrl, photoVariantContentType("full"), fullBuffer),
+          putSigned(
+            fullUrl,
+            photoVariantContentType("full", originalMimeType),
+            fullBuffer,
+          ),
         ]);
 
         const sceneId = item.folderName
@@ -271,7 +280,7 @@ async function main() {
           sceneId,
           filename: item.filename,
           r2KeyPrefix,
-          mimeType: "image/jpeg",
+          mimeType: originalMimeType,
           width,
           height,
           fullBytes: fullBuffer.byteLength,

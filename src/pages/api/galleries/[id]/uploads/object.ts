@@ -2,10 +2,17 @@ import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { galleries } from "../../../../../db/schema";
 import { isDemoUserEmail } from "../../../../../lib/env";
-import { verifyWorkerUploadToken } from "../../../../../lib/r2";
+import {
+  maxUploadBytesForObjectKey,
+  verifyWorkerUploadToken,
+} from "../../../../../lib/r2";
 import { requirePhotographer } from "../../../../../lib/request";
 
-const ALLOWED_CONTENT_TYPES = new Set(["image/jpeg", "image/webp"]);
+const ALLOWED_CONTENT_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
 
 /**
  * Zero-config Worker R2 binding upload target used when direct S3 presigned
@@ -62,6 +69,24 @@ export const PUT: APIRoute = async (context) => {
 
   if (!context.request.body) {
     return Response.json({ ok: false, error: "Empty upload body" }, { status: 400 });
+  }
+
+  const maxBytes = maxUploadBytesForObjectKey(key);
+  const contentLengthHeader = context.request.headers.get("content-length");
+  const contentLength = contentLengthHeader
+    ? Number.parseInt(contentLengthHeader, 10)
+    : Number.NaN;
+  if (!Number.isFinite(contentLength) || contentLength <= 0) {
+    return Response.json(
+      { ok: false, error: "Content-Length required" },
+      { status: 411 },
+    );
+  }
+  if (contentLength > maxBytes) {
+    return Response.json(
+      { ok: false, error: "Upload exceeds size limit" },
+      { status: 413 },
+    );
   }
 
   await bucket.put(key, context.request.body, {

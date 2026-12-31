@@ -23,6 +23,7 @@ import {
   generateDemoPhotoVariants,
   renderDemoPhotoRgb,
 } from "../src/lib/demo-images";
+import { isDemoLoginEnabled } from "../src/lib/env";
 import { runScheduledArchival } from "../src/lib/scheduled";
 
 test("seed-demo safety guards refuse missing --demo, protected branches, and production DB/bucket collisions", () => {
@@ -314,4 +315,23 @@ test("Cloudflare scheduled Worker hook skips demo deployments and invokes archiv
   assert.equal(called, 1);
   assert.equal(seenNowIso, "2026-12-30T07:00:00.000Z");
   assert.equal(ran.summary?.checkedGalleries, 2);
+});
+
+test("demo login flag identifies demo deployments that must skip HTTP archival cron", () => {
+  assert.equal(
+    isDemoLoginEnabled({
+      DEMO_LOGIN_ENABLED: "true",
+      DEMO_EMAIL: "demo@example.com",
+      DEMO_PASSWORD: "demo-password-123",
+    }),
+    true,
+  );
+  assert.equal(
+    isDemoLoginEnabled({
+      DEMO_EMAIL: "demo@example.com",
+      DEMO_PASSWORD: "demo-password-123",
+    }),
+    true,
+  );
+  assert.equal(isDemoLoginEnabled({}), false);
 });

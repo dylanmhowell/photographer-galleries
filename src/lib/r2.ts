@@ -3,17 +3,56 @@ import { sha256Hex, timingSafeEqual } from "./security";
 
 export type PhotoVariant = "thumb" | "web" | "full";
 
+export const ORIGINAL_IMAGE_CONTENT_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+] as const;
+
+export type OriginalImageContentType =
+  (typeof ORIGINAL_IMAGE_CONTENT_TYPES)[number];
+
+const ORIGINAL_IMAGE_CONTENT_TYPE_SET = new Set<string>(
+  ORIGINAL_IMAGE_CONTENT_TYPES,
+);
+
+export function normalizeOriginalImageContentType(
+  raw: string | null | undefined,
+  filename?: string | null,
+): OriginalImageContentType {
+  const value = raw?.trim().toLowerCase() ?? "";
+  if (ORIGINAL_IMAGE_CONTENT_TYPE_SET.has(value)) {
+    return value as OriginalImageContentType;
+  }
+  const name = filename?.trim() ?? "";
+  if (/\.png$/i.test(name)) return "image/png";
+  if (/\.webp$/i.test(name)) return "image/webp";
+  return "image/jpeg";
+}
+
 export function photoObjectKey(
   r2KeyPrefix: string,
   variant: PhotoVariant,
 ): string {
   if (variant === "thumb") return `${r2KeyPrefix}/thumb.webp`;
   if (variant === "web") return `${r2KeyPrefix}/web.jpg`;
+  // Keep the historical `full.jpg` object key so existing galleries keep working.
   return `${r2KeyPrefix}/full.jpg`;
 }
 
-export function photoVariantContentType(variant: PhotoVariant): string {
-  return variant === "thumb" ? "image/webp" : "image/jpeg";
+export function photoVariantContentType(
+  variant: PhotoVariant,
+  originalMimeType?: string | null,
+): string {
+  if (variant === "thumb") return "image/webp";
+  if (variant === "web") return "image/jpeg";
+  return normalizeOriginalImageContentType(originalMimeType);
+}
+
+export function maxUploadBytesForObjectKey(key: string): number {
+  if (key.endsWith("/thumb.webp")) return 10_000_000;
+  if (key.endsWith("/web.jpg")) return 50_000_000;
+  return 200_000_000;
 }
 
 export function buildPhotoKeyPrefix(

@@ -189,7 +189,7 @@ npm run seed:demo
 - **3 live galleries** covering all 3 privacy modes with real generated `thumb.webp`, `web.jpg`, and `full.jpg` images + valid CRC-32s uploaded to the demo R2 bucket (via R2 S3 SigV4 if configured, or automatic `wrangler r2 object put` fallback):
   - **Standard wedding gallery:** `/g/demo-payette-lake-wedding` (4 folders, visitors, and a sample `Album Selects` Favorites list)
   - **Password-protected family gallery:** `/g/demo-boise-foothills-family` (password: `cedar2026`, Download PIN: `4821`)
-  - **Private client-only gallery (dark theme):** `/g/demo-elena-private-studio`
+  - **Private client-only gallery (dark theme):** `/g/demo-elena-private-studio` (passcode: `studio2026` on demo deployments)
 - **2 published Blog Stories** using demo gallery photos so `/app/stories`, `/blog-media/`, MDX/HTML/ZIP export, and `/api/public/stories` work immediately.
 
 > **Security note:** Never enable `DEMO_*` secrets on your live studio Worker. `npm run secrets:push` automatically strips all `DEMO_*` keys when uploading `.env.local`.
