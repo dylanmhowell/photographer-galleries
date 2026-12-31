@@ -168,10 +168,17 @@ export function calculateZipSize(
 export function splitZipEntriesIntoParts<T extends ZipSourceEntry>(
   entries: readonly T[],
   maxPartBytes = DEFAULT_MAX_ZIP_PART_BYTES,
+  maxEntriesPerPart?: number,
 ): ZipPart<T>[] {
   if (entries.length === 0) return [];
 
   const limit = Math.max(1024, Math.min(maxPartBytes, MAX_STANDARD_ZIP_BYTES));
+  const entryLimit =
+    typeof maxEntriesPerPart === "number" &&
+    Number.isFinite(maxEntriesPerPart) &&
+    maxEntriesPerPart >= 1
+      ? Math.min(65_535, Math.floor(maxEntriesPerPart))
+      : 65_535;
   const rawParts: Array<{ entries: T[]; contentBytes: number; zipBytes: number }> = [];
 
   let currentEntries: T[] = [];
@@ -182,7 +189,7 @@ export function splitZipEntriesIntoParts<T extends ZipSourceEntry>(
     const footprint = entryZipFootprint(entry);
     if (
       currentEntries.length > 0 &&
-      (currentZipBytes + footprint > limit || currentEntries.length >= 65_535)
+      (currentZipBytes + footprint > limit || currentEntries.length >= entryLimit)
     ) {
       rawParts.push({
         entries: currentEntries,

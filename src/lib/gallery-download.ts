@@ -152,6 +152,7 @@ export async function resolveGalleryDownloadPlan(opts: {
   photoIds?: readonly string[] | null;
   enforcePin: boolean;
   maxPartBytes?: number;
+  maxEntriesPerPart?: number;
 }): Promise<ResolvedDownloadPlan> {
   const { context, db, sessionSecret, slug } = opts;
   const gallery = await findGalleryBySlug(db, slug);
@@ -333,6 +334,7 @@ export async function resolveGalleryDownloadPlan(opts: {
   const parts = splitZipEntriesIntoParts(
     zipEntries,
     opts.maxPartBytes ?? DEFAULT_MAX_ZIP_PART_BYTES,
+    opts.maxEntriesPerPart,
   );
 
   const totalContentBytes = parts.reduce((sum, part) => sum + part.contentBytes, 0);

@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { resolveMaxZipPhotosPerPart } from "../../../../../lib/env";
 import {
   parseSelectedPhotoIds,
   resolveGalleryDownloadPlan,
@@ -34,6 +35,7 @@ async function handleManifest(
     listId: params.listId,
     photoIds: params.photoIds,
     enforcePin: false,
+    maxEntriesPerPart: resolveMaxZipPhotosPerPart(env),
   });
 
   if (!plan.ok) {

@@ -7,6 +7,7 @@ import {
   photos,
 } from "../../../../../db/schema";
 import { recordFavoriteEvent } from "../../../../../lib/analytics";
+import { runInBackground } from "../../../../../lib/background";
 import { dispatchCrmActivityWebhook } from "../../../../../lib/crm-webhook";
 import {
   canRoleViewPhoto,
@@ -179,36 +180,44 @@ export const POST: APIRoute = async (context) => {
       .where(eq(favoriteLists.id, targetList.id)),
   ]);
 
-  if (!viewer.isStudioOwner && gallery.status === "active") {
-    await recordFavoriteEvent(db, {
-      studioId: gallery.studioId,
-      galleryId: gallery.id,
-      photoId: photo.id,
-      visitorId,
-      actorRole: viewer.effectiveRole === "client" ? "client" : "guest",
-      favorited,
-      listId: targetList.id,
-      listName: targetList.name,
-    });
-  }
+  const bgListId = targetList.id;
+  const bgListName = targetList.name;
+  const bgActorRole = viewer.effectiveRole;
+  const bgIsStudioOwner = viewer.isStudioOwner;
+  const bgVisitorId = visitorId;
+  const bgFavorited = favorited;
+  runInBackground(async () => {
+    if (!bgIsStudioOwner && gallery.status === "active") {
+      await recordFavoriteEvent(db, {
+        studioId: gallery.studioId,
+        galleryId: gallery.id,
+        photoId: photo.id,
+        visitorId: bgVisitorId,
+        actorRole: bgActorRole === "client" ? "client" : "guest",
+        favorited: bgFavorited,
+        listId: bgListId,
+        listName: bgListName,
+      });
+    }
 
-  await dispatchCrmActivityWebhook({
-    studio: gallery.studio,
-    env,
-    event: "gallery.favorite_updated",
-    gallery,
-    visitor: {
-      id: visitorId,
-      email: viewer.session?.email ?? viewer.adminEmail ?? undefined,
-      role: viewer.effectiveRole,
-    },
-    favorite: {
-      listId: targetList.id,
-      listName: targetList.name,
-      photoId: photo.id,
-      favorited,
-    },
-  });
+    await dispatchCrmActivityWebhook({
+      studio: gallery.studio,
+      env,
+      event: "gallery.favorite_updated",
+      gallery,
+      visitor: {
+        id: bgVisitorId,
+        email: viewer.session?.email ?? viewer.adminEmail ?? undefined,
+        role: bgActorRole,
+      },
+      favorite: {
+        listId: bgListId,
+        listName: bgListName,
+        photoId: photo.id,
+        favorited: bgFavorited,
+      },
+    });
+  }, "favorite-toggle-side-effects");
 
   return Response.json({
     ok: true,

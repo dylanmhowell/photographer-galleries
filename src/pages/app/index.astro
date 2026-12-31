@@ -9,6 +9,7 @@ import {
   selectStudioGalleriesWithStats,
 } from "../../lib/galleries";
 import { resolveError, resolveNotice } from "../../lib/notices";
+import { buildPhotoMediaUrl } from "../../lib/r2";
 import { requirePhotographerOrRedirect } from "../../lib/request";
 import {
   resolveGallerySectionLabel,
@@ -18,11 +19,31 @@ import {
 const auth = await requirePhotographerOrRedirect(Astro);
 if (auth.redirected) return auth.response;
 
-const { db, studio, bucket } = auth;
+const { db, studio, bucket, env } = auth;
 const studioName = resolveStudioName(studio);
 const sectionLabel = resolveGallerySectionLabel(studio);
 
-const studioGalleries = await selectStudioGalleriesWithStats(db, studio.id);
+const rawStudioGalleries = await selectStudioGalleriesWithStats(db, studio.id);
+const mediaNow = new Date();
+const studioGalleries = await Promise.all(
+  rawStudioGalleries.map(async (gallery) => ({
+    ...gallery,
+    coverThumbUrl:
+      gallery.coverPhotoId && gallery.coverR2KeyPrefix
+        ? await buildPhotoMediaUrl({
+            env,
+            galleryId: gallery.id,
+            photoId: gallery.coverPhotoId,
+            r2KeyPrefix: gallery.coverR2KeyPrefix,
+            variant: "thumb",
+            privacyMode: gallery.privacyMode,
+            now: mediaNow,
+          })
+        : gallery.coverPhotoId
+          ? `/media/${gallery.id}/${gallery.coverPhotoId}/thumb`
+          : null,
+  })),
+);
 
 const activeCount = studioGalleries.filter((g) => g.status === "active").length;
 const draftCount = studioGalleries.filter((g) => g.status === "draft").length;
@@ -285,12 +306,13 @@ function formatDate(value: Date | null) {
                 >
                   <div class="flex min-w-0 items-center gap-4">
                     <div class="grid h-16 w-24 shrink-0 place-items-center overflow-hidden rounded-lg border border-[var(--color-line)] bg-stone-100">
-                      {gallery.coverPhotoId ? (
+                      {gallery.coverThumbUrl ? (
                         <img
-                          src={`/media/${gallery.id}/${gallery.coverPhotoId}/thumb`}
+                          src={gallery.coverThumbUrl}
                           alt=""
                           class="h-full w-full object-cover"
                           loading="lazy"
+                          decoding="async"
                         />
                       ) : (
                         <Icon name="images" class="size-6 text-stone-400" />

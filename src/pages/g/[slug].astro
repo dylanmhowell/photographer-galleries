@@ -1,5 +1,5 @@
 ---
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import Icon from "../../components/Icon.astro";
 import {
   favoriteItems,
@@ -13,6 +13,7 @@ import {
   computeAnalyticsSessionKey,
   recordGalleryViewEvent,
 } from "../../lib/analytics";
+import { runInBackground } from "../../lib/background";
 import { resolveBrand } from "../../lib/brand";
 import {
   GALLERY_SORT_OPTIONS,
@@ -33,6 +34,7 @@ import {
   verifyClientPreAuthToken,
 } from "../../lib/gallery-access";
 import { isDemoLoginEnabled } from "../../lib/env";
+import { buildPhotoMediaUrls } from "../../lib/r2";
 import { getAppContext } from "../../lib/request";
 import { getClientIp } from "../../lib/security";
 import {
@@ -146,6 +148,8 @@ type ClientPhoto = {
   createdAt: string;
   hiddenByClient: boolean;
   hiddenByPhotographer: boolean;
+  thumbUrl: string;
+  webUrl: string;
 };
 
 type ClientFavoriteList = {
@@ -158,7 +162,6 @@ type ClientFavoriteList = {
 const initialSort = parseGallerySortMode(Astro.url.searchParams.get("sort"));
 
 let galleryScenes: Array<{ id: string; name: string; count: number }> = [];
-let clientPhotos: ClientPhoto[] = [];
 let initialGridPhotos: ClientPhoto[] = [];
 let initialHasMore = false;
 let initialNextCursor: number | null = null;
@@ -170,28 +173,91 @@ let hiddenCount = 0;
 let hasVisitorEmailRecord = false;
 
 if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
-  const [rawScenes, rawPhotos] = await Promise.all([
+  const adminVisitorEmail =
+    !viewer.session?.vid && viewer.isAdmin
+      ? (normalizeEmail(viewer.adminEmail) ??
+        fallbackClientVisitorEmail(gallery.id))
+      : null;
+
+  // Run scenes, slim photo metadata, and visitor lookup concurrently in Wave 1.
+  const [rawScenes, rawPhotos, resolvedVisitor] = await Promise.all([
     db
-      .select()
+      .select({ id: scenes.id, name: scenes.name })
       .from(scenes)
       .where(eq(scenes.galleryId, gallery.id))
       .orderBy(asc(scenes.sortOrder), asc(scenes.createdAt)),
     db
-      .select()
+      .select({
+        id: photos.id,
+        sceneId: photos.sceneId,
+        filename: photos.filename,
+        r2KeyPrefix: photos.r2KeyPrefix,
+        width: photos.width,
+        height: photos.height,
+        altText: photos.altText,
+        sortOrder: photos.sortOrder,
+        takenAt: photos.takenAt,
+        createdAt: photos.createdAt,
+        hiddenByClient: photos.hiddenByClient,
+        hiddenByPhotographer: photos.hiddenByPhotographer,
+      })
       .from(photos)
       .where(eq(photos.galleryId, gallery.id))
       .orderBy(asc(photos.sortOrder), asc(photos.createdAt)),
+    viewer.session?.vid
+      ? db.query.galleryVisitors.findFirst({
+          where: and(
+            eq(galleryVisitors.id, viewer.session.vid),
+            eq(galleryVisitors.galleryId, gallery.id),
+          ),
+          columns: { id: true },
+        })
+      : adminVisitorEmail
+        ? db.query.galleryVisitors.findFirst({
+            where: and(
+              eq(galleryVisitors.galleryId, gallery.id),
+              eq(galleryVisitors.email, adminVisitorEmail),
+            ),
+            columns: { id: true },
+          })
+        : Promise.resolve(undefined),
   ]);
+
+  const visitorId = resolvedVisitor?.id ?? null;
+  hasVisitorEmailRecord = Boolean(visitorId || viewer.isAdmin);
+
+  // Record a deduplicated gallery view off the critical path via waitUntil.
+  if (!viewer.isStudioOwner && gallery.status === "active") {
+    const ip = getClientIp(Astro.request);
+    const userAgent = Astro.request.headers.get("user-agent");
+    const actorRole = viewer.effectiveRole === "client" ? "client" : "guest";
+    runInBackground(async () => {
+      const sessionKey = await computeAnalyticsSessionKey({
+        galleryId: gallery.id,
+        ip,
+        userAgent,
+        secret: env.GALLERY_SESSION_SECRET,
+      });
+      await recordGalleryViewEvent(db, {
+        studioId: gallery.studioId,
+        galleryId: gallery.id,
+        visitorId,
+        actorRole,
+        sessionKey,
+      });
+    }, "gallery-view-analytics");
+  }
 
   const roleFiltered = filterPhotosForRole(rawPhotos, viewer.effectiveRole);
   const sceneNameMap = new Map(rawScenes.map((s) => [s.id, s.name]));
 
-  clientPhotos = sortGalleryPhotos(
+  const sortedRawPhotos = sortGalleryPhotos(
     roleFiltered.map((p) => ({
       id: p.id,
       sceneId: p.sceneId,
       sceneName: p.sceneId ? (sceneNameMap.get(p.sceneId) ?? null) : null,
       filename: p.filename,
+      r2KeyPrefix: p.r2KeyPrefix,
       width: Math.max(1, p.width),
       height: Math.max(1, p.height),
       alt: p.altText?.trim() || `${gallery.title} — ${p.filename}`,
@@ -205,7 +271,7 @@ if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
   );
 
   const sceneCounts = new Map<string, number>();
-  for (const p of clientPhotos) {
+  for (const p of sortedRawPhotos) {
     const isHiddenTabPhoto = p.hiddenByClient || p.hiddenByPhotographer;
     if (isHiddenTabPhoto) {
       hiddenCount += 1;
@@ -225,124 +291,136 @@ if (!isArchivedForVisitor && viewer.canAccess && viewer.effectiveRole) {
     }))
     .filter((s) => s.count > 0);
 
-  const nonHiddenPhotos = clientPhotos.filter(
+  const nonHiddenRaw = sortedRawPhotos.filter(
     (p) => !p.hiddenByClient && !p.hiddenByPhotographer,
   );
-  isPaginatedGallery = clientPhotos.length > DEFAULT_GALLERY_PAGE_SIZE;
+  isPaginatedGallery = sortedRawPhotos.length > DEFAULT_GALLERY_PAGE_SIZE;
+  let initialRawPhotos: typeof sortedRawPhotos;
   if (isPaginatedGallery) {
-    const firstPage = slicePage(nonHiddenPhotos, 0, DEFAULT_GALLERY_PAGE_SIZE);
-    initialGridPhotos = firstPage.items;
+    const firstPage = slicePage(nonHiddenRaw, 0, DEFAULT_GALLERY_PAGE_SIZE);
+    initialRawPhotos = firstPage.items;
     initialHasMore = firstPage.hasMore;
     initialNextCursor = firstPage.nextCursor;
   } else {
-    initialGridPhotos = clientPhotos;
+    initialRawPhotos = sortedRawPhotos;
     initialHasMore = false;
     initialNextCursor = null;
   }
-  coverPhoto =
+
+  const coverRaw =
     (gallery.coverPhotoId
-      ? nonHiddenPhotos.find((p) => p.id === gallery.coverPhotoId)
+      ? nonHiddenRaw.find((p) => p.id === gallery.coverPhotoId)
       : undefined) ??
-    nonHiddenPhotos[0] ??
-    clientPhotos[0] ??
+    nonHiddenRaw[0] ??
+    sortedRawPhotos[0] ??
     null;
 
-  // Load visitor's named Favorites lists if backed by a visitor record.
-  let visitorId: string | null = null;
-  if (viewer.session?.vid) {
-    const existingVisitor = await db.query.galleryVisitors.findFirst({
-      where: and(
-        eq(galleryVisitors.id, viewer.session.vid),
-        eq(galleryVisitors.galleryId, gallery.id),
-      ),
-      columns: { id: true },
-    });
-    visitorId = existingVisitor?.id ?? null;
-  } else if (viewer.isAdmin) {
-    const adminEmail =
-      normalizeEmail(viewer.adminEmail) ?? fallbackClientVisitorEmail(gallery.id);
-    const adminVisitor = await db.query.galleryVisitors.findFirst({
-      where: and(
-        eq(galleryVisitors.galleryId, gallery.id),
-        eq(galleryVisitors.email, adminEmail),
-      ),
-      columns: { id: true },
-    });
-    visitorId = adminVisitor?.id ?? null;
-  }
-
-  hasVisitorEmailRecord = Boolean(visitorId || viewer.isAdmin);
-
-  // Record a deduplicated gallery view for real clients and non-client guests (never studio owners/previews).
-  if (!viewer.isStudioOwner && gallery.status === "active") {
-    const ip = getClientIp(Astro.request);
-    const sessionKey = await computeAnalyticsSessionKey({
+  const mediaNow = new Date();
+  const toClientPhoto = async (
+    p: (typeof sortedRawPhotos)[number],
+  ): Promise<ClientPhoto> => {
+    const urls = await buildPhotoMediaUrls({
+      env,
       galleryId: gallery.id,
-      ip,
-      userAgent: Astro.request.headers.get("user-agent"),
-      secret: env.GALLERY_SESSION_SECRET,
+      photoId: p.id,
+      r2KeyPrefix: p.r2KeyPrefix,
+      privacyMode: gallery.privacyMode,
+      now: mediaNow,
     });
-    await recordGalleryViewEvent(db, {
-      studioId: gallery.studioId,
-      galleryId: gallery.id,
-      visitorId,
-      actorRole: viewer.effectiveRole === "client" ? "client" : "guest",
-      sessionKey,
-    });
-  }
+    return {
+      id: p.id,
+      sceneId: p.sceneId,
+      sceneName: p.sceneName,
+      filename: p.filename,
+      width: p.width,
+      height: p.height,
+      alt: p.alt,
+      sortOrder: p.sortOrder,
+      takenAt: p.takenAt,
+      createdAt: p.createdAt,
+      hiddenByClient: p.hiddenByClient,
+      hiddenByPhotographer: p.hiddenByPhotographer,
+      thumbUrl: urls.thumbUrl,
+      webUrl: urls.webUrl,
+    };
+  };
 
-  if (visitorId) {
-    const lists = await db
-      .select()
-      .from(favoriteLists)
-      .where(
-        and(
-          eq(favoriteLists.galleryId, gallery.id),
-          eq(favoriteLists.visitorId, visitorId),
-        ),
-      )
-      .orderBy(asc(favoriteLists.createdAt));
+  // Sign only the initial rendered page (+ cover if outside page 1) in parallel with Favorites.
+  const [signedInitialPhotos, signedCoverOnly, favRows] = await Promise.all([
+    Promise.all(initialRawPhotos.map(toClientPhoto)),
+    coverRaw && !initialRawPhotos.some((p) => p.id === coverRaw.id)
+      ? toClientPhoto(coverRaw)
+      : Promise.resolve(null),
+    visitorId
+      ? db
+          .select({
+            listId: favoriteLists.id,
+            listName: favoriteLists.name,
+            photoId: favoriteItems.photoId,
+            note: favoriteItems.note,
+            hiddenByPhotographer: photos.hiddenByPhotographer,
+            hiddenByClient: photos.hiddenByClient,
+          })
+          .from(favoriteLists)
+          .leftJoin(favoriteItems, eq(favoriteItems.listId, favoriteLists.id))
+          .leftJoin(photos, eq(favoriteItems.photoId, photos.id))
+          .where(
+            and(
+              eq(favoriteLists.galleryId, gallery.id),
+              eq(favoriteLists.visitorId, visitorId),
+            ),
+          )
+          .orderBy(asc(favoriteLists.createdAt), asc(favoriteItems.createdAt))
+      : Promise.resolve([]),
+  ]);
 
-    if (lists.length > 0) {
-      const items = await db
-        .select({
-          listId: favoriteItems.listId,
-          photoId: favoriteItems.photoId,
-          note: favoriteItems.note,
-          hiddenByPhotographer: photos.hiddenByPhotographer,
-          hiddenByClient: photos.hiddenByClient,
-        })
-        .from(favoriteItems)
-        .innerJoin(photos, eq(favoriteItems.photoId, photos.id))
-        .where(
-          inArray(
-            favoriteItems.listId,
-            lists.map((l) => l.id),
-          ),
-        )
-        .orderBy(asc(favoriteItems.createdAt));
+  initialGridPhotos = signedInitialPhotos;
+  coverPhoto =
+    (coverRaw
+      ? signedInitialPhotos.find((p) => p.id === coverRaw.id)
+      : undefined) ??
+    signedCoverOnly ??
+    null;
 
-      const itemsByList = new Map<string, string[]>();
-      const notesByList = new Map<string, Record<string, string>>();
-      for (const item of items) {
-        if (!canRoleViewPhoto(item, viewer.effectiveRole)) continue;
-        const arr = itemsByList.get(item.listId) ?? [];
-        arr.push(item.photoId);
-        itemsByList.set(item.listId, arr);
-        if (item.note && item.note.trim()) {
-          const notes = notesByList.get(item.listId) ?? {};
-          notes[item.photoId] = item.note.trim();
-          notesByList.set(item.listId, notes);
-        }
+  if (favRows.length > 0) {
+    const listOrder: string[] = [];
+    const listNames = new Map<string, string>();
+    const itemsByList = new Map<string, string[]>();
+    const notesByList = new Map<string, Record<string, string>>();
+    for (const row of favRows) {
+      if (!listNames.has(row.listId)) {
+        listOrder.push(row.listId);
+        listNames.set(row.listId, row.listName);
       }
-
-      favoriteListsData = lists.map((list) => ({
-        id: list.id,
-        name: list.name,
-        photoIds: itemsByList.get(list.id) ?? [],
-        notes: notesByList.get(list.id) ?? {},
-      }));
+      if (!row.photoId) continue;
+      if (
+        row.hiddenByPhotographer === null ||
+        row.hiddenByClient === null ||
+        !canRoleViewPhoto(
+          {
+            hiddenByPhotographer: row.hiddenByPhotographer,
+            hiddenByClient: row.hiddenByClient,
+          },
+          viewer.effectiveRole,
+        )
+      ) {
+        continue;
+      }
+      const arr = itemsByList.get(row.listId) ?? [];
+      arr.push(row.photoId);
+      itemsByList.set(row.listId, arr);
+      if (row.note && row.note.trim()) {
+        const notes = notesByList.get(row.listId) ?? {};
+        notes[row.photoId] = row.note.trim();
+        notesByList.set(row.listId, notes);
+      }
     }
+    favoriteListsData = listOrder.map((id) => ({
+      id,
+      name: listNames.get(id) ?? "Favorites",
+      photoIds: itemsByList.get(id) ?? [],
+      notes: notesByList.get(id) ?? {},
+    }));
   }
 }
 
@@ -363,6 +441,7 @@ const requiresDownloadPin =
   Boolean(gallery.downloadPinHash) &&
   !viewer.session?.pinVerified;
 
+const totalRoleVisiblePhotos = mainVisibleCount + hiddenCount;
 const activeInitialFavorites = new Set(favoriteListsData[0]?.photoIds ?? []);
 const activeInitialNotes = favoriteListsData[0]?.notes ?? {};
 const visitorDisplayEmail =
@@ -411,6 +490,7 @@ const instagramUrl = studio.instagramHandle
   title={`${gallery.title} — ${studioName}`}
   brand={brand}
   theme={gallery.theme}
+  preloadImageUrl={coverPhoto?.webUrl ?? null}
 >
   {/* 1. ARCHIVED GALLERY VIEW */}
   {isArchivedForVisitor ? (
@@ -986,7 +1066,7 @@ const instagramUrl = studio.instagramHandle
       {coverPhoto ? (
         <header class="relative flex min-h-[70vh] flex-col justify-between overflow-hidden bg-stone-950 text-white sm:min-h-[82vh]">
           <img
-            src={`/media/${gallery.id}/${coverPhoto.id}/web`}
+            src={coverPhoto.webUrl}
             alt={gallery.title}
             class="absolute inset-0 h-full w-full object-cover"
             style={`object-position: ${gallery.coverFocalX}% ${gallery.coverFocalY}%;`}
@@ -1192,7 +1272,7 @@ const instagramUrl = studio.instagramHandle
 
           {/* Sort Selector, Favorites List Switcher, Create Button & Bulk Download */}
           <div class="flex flex-wrap items-center gap-2 py-2">
-            {clientPhotos.length > 1 && (
+            {totalRoleVisiblePhotos > 1 && (
               <div class="flex items-center gap-1.5">
                 <label class="sr-only" for="gallery-sort-select">
                   Sort photos
@@ -1238,7 +1318,7 @@ const instagramUrl = studio.instagramHandle
               <Icon name="plus" class="size-3.5" />
               <span class="hidden sm:inline">New list</span>
             </button>
-            {canDownloadAny && clientPhotos.length > 0 && (
+            {canDownloadAny && totalRoleVisiblePhotos > 0 && (
               <>
                 <button
                   type="button"
@@ -1282,7 +1362,7 @@ const instagramUrl = studio.instagramHandle
         )}
 
         {/* Sticky Selected-Photo Download Bar */}
-        {canDownloadAny && clientPhotos.length > 0 && (
+        {canDownloadAny && totalRoleVisiblePhotos > 0 && (
           <div
             data-client-selection-bar
             hidden
@@ -1394,7 +1474,7 @@ const instagramUrl = studio.instagramHandle
                   aria-label={`Open ${photo.filename} in lightbox`}
                 >
                   <img
-                    src={`/media/${gallery.id}/${photo.id}/thumb`}
+                    src={photo.thumbUrl}
                     alt={photo.alt}
                     width={photo.width}
                     height={photo.height}

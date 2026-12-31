@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { extractAuthCookieMaterial } from "../src/lib/auth";
+import { runInBackground } from "../src/lib/background";
+import { resolveMaxZipPhotosPerPart } from "../src/lib/env";
 import {
   formatStrongEtag,
   etagMatches,
@@ -22,6 +25,13 @@ import {
   parsePaginationParams,
   slicePage,
 } from "../src/lib/grid-pagination";
+import {
+  buildPhotoMediaUrl,
+  buildPhotoMediaUrls,
+  createR2PresignedGetUrl,
+  presignedMediaBucketDate,
+} from "../src/lib/r2";
+import { splitZipEntriesIntoParts } from "../src/lib/zip";
 
 // ── ETag helpers ─────────────────────────────────────────────────────────────
 
@@ -397,16 +407,16 @@ test("buildPrivateMediaCacheControl returns correct header for all modes and var
     "private, max-age=86400",
   );
 
-  // Password mode → 300
+  // Password mode → 3600
   assert.equal(
     buildPrivateMediaCacheControl({ privacyMode: "password", requireGuestEmail: false, isDownload: false, variant: "thumb" }),
-    "private, max-age=300, must-revalidate",
+    "private, max-age=3600, must-revalidate",
   );
 
-  // Standard + requireGuestEmail → 300
+  // Standard + requireGuestEmail → 3600
   assert.equal(
     buildPrivateMediaCacheControl({ privacyMode: "standard", requireGuestEmail: true, isDownload: false, variant: "thumb" }),
-    "private, max-age=300, must-revalidate",
+    "private, max-age=3600, must-revalidate",
   );
 
   // Private mode with download → no-store (download takes priority)
@@ -513,4 +523,188 @@ test("slicePage handles full page, partial last page, empty, and out-of-range", 
   result = slicePage(items, 0, 0);
   assert.equal(result.limit, 1);
   assert.equal(result.items.length, 1);
+});
+
+// ── Presigned R2 GET media URLs (1A) ─────────────────────────────────────────
+
+test("presignedMediaBucketDate floors timestamps to hourly UTC buckets for browser caching", () => {
+  const a = presignedMediaBucketDate(new Date("2026-10-14T15:05:12Z"));
+  const b = presignedMediaBucketDate(new Date("2026-10-14T15:59:59Z"));
+  const c = presignedMediaBucketDate(new Date("2026-10-14T16:00:00Z"));
+  assert.equal(a.toISOString(), "2026-10-14T15:00:00.000Z");
+  assert.equal(a.getTime(), b.getTime());
+  assert.equal(c.toISOString(), "2026-10-14T16:00:00.000Z");
+});
+
+test("createR2PresignedGetUrl signs deterministic SigV4 GET URLs with optional response headers", async () => {
+  const now = new Date("2026-10-14T15:00:00Z");
+  const url = await createR2PresignedGetUrl({
+    accountId: "acct123",
+    accessKeyId: "AKIA_TEST",
+    secretAccessKey: "secret_test_key",
+    bucketName: "photographer-galleries",
+    key: "studios/s1/galleries/g1/p1/thumb.webp",
+    expiresInSeconds: 7200,
+    responseCacheControl: "private, max-age=3600, immutable",
+    now,
+  });
+
+  const parsed = new URL(url);
+  assert.equal(parsed.origin, "https://acct123.r2.cloudflarestorage.com");
+  assert.equal(
+    parsed.pathname,
+    "/photographer-galleries/studios/s1/galleries/g1/p1/thumb.webp",
+  );
+  assert.equal(parsed.searchParams.get("X-Amz-Algorithm"), "AWS4-HMAC-SHA256");
+  assert.equal(parsed.searchParams.get("X-Amz-Expires"), "7200");
+  assert.equal(parsed.searchParams.get("X-Amz-SignedHeaders"), "host");
+  assert.equal(
+    parsed.searchParams.get("response-cache-control"),
+    "private, max-age=3600, immutable",
+  );
+  assert.match(parsed.searchParams.get("X-Amz-Signature") ?? "", /^[0-9a-f]{64}$/);
+});
+
+test("buildPhotoMediaUrls uses presigned R2 GET for standard/password and keeps private or unconfigured proxied", async () => {
+  const r2Env = {
+    R2_ACCOUNT_ID: "acct123",
+    R2_ACCESS_KEY_ID: "key123",
+    R2_SECRET_ACCESS_KEY: "secret123",
+    R2_BUCKET_NAME: "galleries-bucket",
+  };
+  const now = new Date("2026-10-14T15:23:00Z");
+
+  const std = await buildPhotoMediaUrls({
+    env: r2Env,
+    galleryId: "g1",
+    photoId: "p1",
+    r2KeyPrefix: "studios/s1/galleries/g1/p1",
+    privacyMode: "standard",
+    now,
+  });
+  assert.ok(std.thumbUrl.startsWith("https://acct123.r2.cloudflarestorage.com/"));
+  assert.ok(std.webUrl.startsWith("https://acct123.r2.cloudflarestorage.com/"));
+
+  // Identical URL within the same UTC hour bucket (browser cache hit on reload)
+  const stdLater = await buildPhotoMediaUrl({
+    env: r2Env,
+    galleryId: "g1",
+    photoId: "p1",
+    r2KeyPrefix: "studios/s1/galleries/g1/p1",
+    variant: "thumb",
+    privacyMode: "standard",
+    now: new Date("2026-10-14T15:58:00Z"),
+  });
+  assert.equal(stdLater, std.thumbUrl);
+
+  // Password galleries also use presigned R2 GET after gate verification
+  const pw = await buildPhotoMediaUrl({
+    env: r2Env,
+    galleryId: "g1",
+    photoId: "p1",
+    r2KeyPrefix: "studios/s1/galleries/g1/p1",
+    variant: "web",
+    privacyMode: "password",
+    now,
+  });
+  assert.ok(pw.startsWith("https://acct123.r2.cloudflarestorage.com/"));
+
+  // Private (boudoir/client-only) galleries ALWAYS remain cookie-proxied
+  const priv = await buildPhotoMediaUrls({
+    env: r2Env,
+    galleryId: "g1",
+    photoId: "p1",
+    r2KeyPrefix: "studios/s1/galleries/g1/p1",
+    privacyMode: "private",
+    now,
+  });
+  assert.equal(priv.thumbUrl, "/media/g1/p1/thumb");
+  assert.equal(priv.webUrl, "/media/g1/p1/web");
+
+  // Missing S3 creds cleanly fall back to /media/ proxy
+  const fallback = await buildPhotoMediaUrls({
+    env: {},
+    galleryId: "g1",
+    photoId: "p1",
+    r2KeyPrefix: "studios/s1/galleries/g1/p1",
+    privacyMode: "standard",
+    now,
+  });
+  assert.equal(fallback.thumbUrl, "/media/g1/p1/thumb");
+  assert.equal(fallback.webUrl, "/media/g1/p1/web");
+});
+
+// ── Configurable ZIP part cap (2B) ───────────────────────────────────────────
+
+test("splitZipEntriesIntoParts enforces optional maxEntriesPerPart", () => {
+  const entries = Array.from({ length: 105 }, (_, i) => ({
+    path: `IMG_${String(i + 1).padStart(4, "0")}.jpg`,
+    size: 1000,
+    crc32Hex: "12345678",
+  }));
+
+  const uncapped = splitZipEntriesIntoParts(entries);
+  assert.equal(uncapped.length, 1);
+  assert.equal(uncapped[0]?.photoCount, 105);
+
+  const capped = splitZipEntriesIntoParts(entries, undefined, 40);
+  assert.equal(capped.length, 3);
+  assert.deepEqual(
+    capped.map((p) => p.photoCount),
+    [40, 40, 25],
+  );
+  assert.deepEqual(
+    capped.map((p) => [p.partNumber, p.totalParts]),
+    [
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ],
+  );
+});
+
+test("resolveMaxZipPhotosPerPart parses positive ints and ignores invalid values", () => {
+  assert.equal(resolveMaxZipPhotosPerPart({}), undefined);
+  assert.equal(resolveMaxZipPhotosPerPart({ MAX_ZIP_PHOTOS_PER_PART: "" }), undefined);
+  assert.equal(resolveMaxZipPhotosPerPart({ MAX_ZIP_PHOTOS_PER_PART: "0" }), undefined);
+  assert.equal(resolveMaxZipPhotosPerPart({ MAX_ZIP_PHOTOS_PER_PART: "abc" }), undefined);
+  assert.equal(resolveMaxZipPhotosPerPart({ MAX_ZIP_PHOTOS_PER_PART: "40" }), 40);
+  assert.equal(resolveMaxZipPhotosPerPart({ MAX_ZIP_PHOTOS_PER_PART: "999999" }), 65_535);
+});
+
+// ── Auth cookie fingerprint & background helper ──────────────────────────────
+
+test("extractAuthCookieMaterial isolates auth cookies and ignores gallery/preview cookies", () => {
+  assert.equal(extractAuthCookieMaterial(null), null);
+  assert.equal(extractAuthCookieMaterial("pg_gs_gal1=abc; pg_preview_guest_gal1=guest"), null);
+
+  const a = extractAuthCookieMaterial(
+    "pg_gs_gal1=xyz; __Secure-neon-auth.session_token=tok123; pg_preview_guest_gal1=guest",
+  );
+  const b = extractAuthCookieMaterial(
+    "__Secure-neon-auth.session_token=tok123; other=999",
+  );
+  assert.equal(a, "__Secure-neon-auth.session_token=tok123");
+  assert.equal(a, b);
+});
+
+test("runInBackground executes tasks and swallows rejections safely", async () => {
+  let ran = false;
+  runInBackground(async () => {
+    ran = true;
+  }, "test-ok");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(ran, true);
+
+  // Should not throw synchronously or trigger unhandled rejection
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    runInBackground(async () => {
+      throw new Error("boom");
+    }, "test-fail");
+    await new Promise((r) => setTimeout(r, 20));
+  } finally {
+    console.error = origError;
+  }
 });

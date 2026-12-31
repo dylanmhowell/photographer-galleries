@@ -43,6 +43,8 @@ type BuilderPhoto = {
   width: number;
   height: number;
   altText: string | null;
+  thumbUrl?: string;
+  webUrl?: string;
 };
 
 type BuilderScene = {
@@ -119,11 +121,17 @@ function appendChildren(parent: Node, ...children: Node[]): void {
 }
 
 function adminThumbUrl(photo: BuilderPhoto): string {
-  return `/media/${encodeURIComponent(photo.galleryId)}/${encodeURIComponent(photo.id)}/thumb`;
+  return (
+    photo.thumbUrl ||
+    `/media/${encodeURIComponent(photo.galleryId)}/${encodeURIComponent(photo.id)}/thumb`
+  );
 }
 
 function adminWebUrl(photo: BuilderPhoto): string {
-  return `/media/${encodeURIComponent(photo.galleryId)}/${encodeURIComponent(photo.id)}/web`;
+  return (
+    photo.webUrl ||
+    `/media/${encodeURIComponent(photo.galleryId)}/${encodeURIComponent(photo.id)}/web`
+  );
 }
 
 function flashButtonLabel(button: HTMLButtonElement, message: string): void {

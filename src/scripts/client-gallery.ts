@@ -23,6 +23,8 @@ type ClientPhoto = {
   createdAt?: string | null;
   hiddenByClient: boolean;
   hiddenByPhotographer: boolean;
+  thumbUrl?: string;
+  webUrl?: string;
 };
 
 type ClientScene = {
@@ -315,6 +317,14 @@ function initClientGallery(): void {
 
   const apiBase = `/api/g/${encodeURIComponent(state.slug)}`;
 
+  function photoThumbUrl(photo: ClientPhoto): string {
+    return photo.thumbUrl || `/media/${state.galleryId}/${photo.id}/thumb`;
+  }
+
+  function photoWebUrl(photo: ClientPhoto): string {
+    return photo.webUrl || `/media/${state.galleryId}/${photo.id}/web`;
+  }
+
   function getActiveList(): ClientFavoriteList | null {
     if (!activeListId) return state.favoriteLists[0] ?? null;
     return (
@@ -419,7 +429,7 @@ function initClientGallery(): void {
     frameBtn.setAttribute("aria-label", `Open ${photo.filename} in lightbox`);
 
     const img = document.createElement("img");
-    img.src = `/media/${state.galleryId}/${photo.id}/thumb`;
+    img.src = photoThumbUrl(photo);
     img.alt = photo.alt;
     img.width = photo.width;
     img.height = photo.height;
@@ -819,10 +829,30 @@ function initClientGallery(): void {
 
   // --- Lightbox ---
   let preloadedAroundId: string | null = null;
+  let lightboxLoadSeq = 0;
+  const preloadedWebImages = new Map<string, HTMLImageElement>();
+  const MAX_PRELOADED_WEB_IMAGES = 16;
+
   function preloadImage(photoId: string | undefined): void {
     if (!photoId) return;
+    const photo = photoMap.get(photoId);
+    if (!photo) return;
+    const url = photoWebUrl(photo);
+    const existing = preloadedWebImages.get(photoId);
+    if (existing && existing.src === url) {
+      // Refresh LRU position.
+      preloadedWebImages.delete(photoId);
+      preloadedWebImages.set(photoId, existing);
+      return;
+    }
     const img = new Image();
-    img.src = `/media/${state.galleryId}/${photoId}/web`;
+    img.decoding = "async";
+    img.src = url;
+    preloadedWebImages.set(photoId, img);
+    if (preloadedWebImages.size > MAX_PRELOADED_WEB_IMAGES) {
+      const oldestKey = preloadedWebImages.keys().next().value;
+      if (oldestKey) preloadedWebImages.delete(oldestKey);
+    }
   }
 
   // --- Batched Lightbox Photo-View Analytics ---
@@ -873,13 +903,13 @@ function initClientGallery(): void {
       if (lightboxPhotoId !== photoId || reportedPhotoViews.has(photoId)) return;
       reportedPhotoViews.add(photoId);
       pendingPhotoViews.add(photoId);
-      if (pendingPhotoViews.size >= 10) {
+      if (pendingPhotoViews.size >= 20) {
         flushPendingPhotoViews(false);
       } else if (flushTimer === null) {
         flushTimer = window.setTimeout(() => {
           flushTimer = null;
           flushPendingPhotoViews(false);
-        }, 2500);
+        }, 6000);
       }
     }, 400);
   }
@@ -894,11 +924,34 @@ function initClientGallery(): void {
       return;
     }
 
-    const webUrl = `/media/${state.galleryId}/${photo.id}/web`;
+    const webUrl = photoWebUrl(photo);
     if (lbImg && lbImg.dataset.loadedId !== photo.id) {
       lbImg.dataset.loadedId = photo.id;
-      lbImg.src = webUrl;
       lbImg.alt = photo.alt;
+      const loadSeq = ++lightboxLoadSeq;
+      const preloaded = preloadedWebImages.get(photo.id);
+      if (preloaded && preloaded.complete && preloaded.naturalWidth > 0) {
+        lbImg.src = webUrl;
+      } else {
+        // Show the already-cached thumbnail immediately while high-res web JPEG decodes.
+        lbImg.src = photoThumbUrl(photo);
+        const hiRes = preloaded ?? new Image();
+        if (!preloaded) {
+          hiRes.decoding = "async";
+          hiRes.src = webUrl;
+          preloadedWebImages.set(photo.id, hiRes);
+        }
+        const applyHiRes = () => {
+          if (loadSeq !== lightboxLoadSeq || lightboxPhotoId !== photo.id) return;
+          if (lbImg) lbImg.src = webUrl;
+        };
+        if (typeof hiRes.decode === "function") {
+          hiRes.decode().then(applyHiRes, applyHiRes);
+        } else {
+          hiRes.onload = applyHiRes;
+          hiRes.onerror = applyHiRes;
+        }
+      }
     }
 
     if (lbFilename) lbFilename.textContent = photo.filename;
@@ -1402,7 +1455,21 @@ function initClientGallery(): void {
       activeListId = list.id;
     }
     favoriteSync.set(list, photoId, favorited);
-    renderGridAndCounts();
+    if (activeTab === "favorites") {
+      renderGridAndCounts();
+      return;
+    }
+    // Fast O(1) UI update when hearting outside the Favorites tab.
+    const favSet = getActiveFavoriteSet();
+    const photo = photoMap.get(photoId);
+    if (photo) {
+      updateTileControls(photo, favSet);
+    }
+    setText(countFavEl, String(favSet.size));
+    updateFavoritesSelect();
+    if (lightboxPhotoId === photoId) {
+      renderLightbox();
+    }
   }
 
   function toggleFavorite(photoId: string): void {

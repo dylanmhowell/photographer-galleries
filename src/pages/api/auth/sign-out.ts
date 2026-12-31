@@ -1,9 +1,15 @@
 import type { APIRoute } from "astro";
 import { clearAuthSessionCookies, withNeonAuthContext } from "../../../lib/auth";
-import { getAppContext } from "../../../lib/request";
+import {
+  getAppContext,
+  invalidatePhotographerSessionCache,
+} from "../../../lib/request";
 
 export const POST: APIRoute = async (context) => {
   const { env } = await getAppContext(context);
+  await invalidatePhotographerSessionCache(
+    context.request.headers.get("cookie"),
+  );
   try {
     await withNeonAuthContext(context, env, async (auth) => {
       await auth.signOut();

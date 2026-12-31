@@ -33,8 +33,8 @@ export type CachedGalleryMediaBundle = {
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-export const MEDIA_CACHE_TTL_MS = 30_000;
-export const MEDIA_CACHE_KV_TTL_SECONDS = 60;
+export const MEDIA_CACHE_TTL_MS = 120_000;
+export const MEDIA_CACHE_KV_TTL_SECONDS = 3600;
 export const MEDIA_CACHE_MAX_KV_BYTES = 512_000;
 export const MEDIA_THUMB_RATE_LIMIT = 1500;
 export const MEDIA_THUMB_WINDOW_MS = 5 * 60 * 1000;
@@ -266,5 +266,5 @@ export function buildPrivateMediaCacheControl(
     return "private, max-age=86400";
   }
 
-  return "private, max-age=300, must-revalidate";
+  return "private, max-age=3600, must-revalidate";
 }

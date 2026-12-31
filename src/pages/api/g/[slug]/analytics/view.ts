@@ -12,7 +12,7 @@ import {
   resolveGalleryViewer,
 } from "../../../../../lib/gallery-access";
 import { getAppContext } from "../../../../../lib/request";
-import { checkEdgeRateLimit, getClientIp } from "../../../../../lib/security";
+import { checkRateLimit, getClientIp } from "../../../../../lib/security";
 
 /**
  * Record batched lightbox photo view events for an active gallery.
@@ -25,7 +25,7 @@ export const POST: APIRoute = async (context) => {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
 
-  const { db, env, kv } = await getAppContext(context);
+  const { db, env } = await getAppContext(context);
   const gallery = await findGalleryBySlug(db, slug);
   if (!gallery || gallery.status !== "active") {
     return Response.json({ error: "not_found" }, { status: 404 });
@@ -46,8 +46,8 @@ export const POST: APIRoute = async (context) => {
   }
 
   const ip = getClientIp(context.request);
-  const rate = await checkEdgeRateLimit(
-    kv,
+  // Use in-isolate rate limiting so high-frequency lightbox view flushes never burn KV writes.
+  const rate = checkRateLimit(
     `gallery-analytics-view:${gallery.id}:${ip}`,
     120,
     15 * 60 * 1000,

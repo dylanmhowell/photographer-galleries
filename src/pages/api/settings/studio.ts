@@ -4,7 +4,10 @@ import { z } from "zod";
 import { studios } from "../../../db/schema";
 import { BODY_FONTS, HEADING_FONTS, normalizeHexColor } from "../../../lib/brand";
 import { isDemoUserEmail } from "../../../lib/env";
-import { requirePhotographer } from "../../../lib/request";
+import {
+  invalidatePhotographerSessionCache,
+  requirePhotographer,
+} from "../../../lib/request";
 import {
   encryptAtRest,
   isValidTimeZone,
@@ -190,6 +193,8 @@ export const POST: APIRoute = async (context) => {
       updatedAt: new Date(),
     })
     .where(eq(studios.id, studio.id));
+
+  await invalidatePhotographerSessionCache(null, studio.id);
 
   return context.redirect("/app/settings?notice=settings_saved");
 };

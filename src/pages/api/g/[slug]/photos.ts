@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import {
   favoriteItems,
   favoriteLists,
@@ -9,7 +9,6 @@ import {
 } from "../../../../db/schema";
 import {
   fallbackClientVisitorEmail,
-  filterPhotosForRole,
   findGalleryBySlug,
   normalizeEmail,
   resolveGalleryViewer,
@@ -23,6 +22,7 @@ import {
   parsePaginationParams,
   slicePage,
 } from "../../../../lib/grid-pagination";
+import { buildPhotoMediaUrls } from "../../../../lib/r2";
 import { getAppContext } from "../../../../lib/request";
 
 export const GET: APIRoute = async (context) => {
@@ -58,25 +58,9 @@ export const GET: APIRoute = async (context) => {
   const sortMode = parseGallerySortMode(sp.get("sort"));
   const { offset, limit } = parsePaginationParams(sp, DEFAULT_GALLERY_PAGE_SIZE);
 
-  const [rawScenes, rawPhotos] = await Promise.all([
-    db
-      .select({ id: scenes.id, name: scenes.name })
-      .from(scenes)
-      .where(eq(scenes.galleryId, gallery.id))
-      .orderBy(asc(scenes.sortOrder), asc(scenes.createdAt)),
-    db
-      .select()
-      .from(photos)
-      .where(eq(photos.galleryId, gallery.id))
-      .orderBy(asc(photos.sortOrder), asc(photos.createdAt)),
-  ]);
-
-  const roleFiltered = filterPhotosForRole(rawPhotos, viewer.effectiveRole);
-  const sceneNameMap = new Map(rawScenes.map((s) => [s.id, s.name]));
-
-  let favPhotoIds: Set<string> | null = null;
-  if (tab === "favorites") {
-    favPhotoIds = new Set<string>();
+  // Resolve scenes and (if needed) favorite photo IDs in parallel.
+  const loadFavoritePhotoIds = async (): Promise<string[] | null> => {
+    if (tab !== "favorites") return null;
     let visitorId: string | null = null;
     if (viewer.session?.vid) {
       const existing = await db.query.galleryVisitors.findFirst({
@@ -100,67 +84,204 @@ export const GET: APIRoute = async (context) => {
       });
       visitorId = existing?.id ?? null;
     }
+    if (!visitorId) return [];
 
-    if (visitorId) {
-      const targetList = await db.query.favoriteLists.findFirst({
-        where: and(
-          listId ? eq(favoriteLists.id, listId) : undefined,
-          eq(favoriteLists.galleryId, gallery.id),
-          eq(favoriteLists.visitorId, visitorId),
-        ),
-        columns: { id: true },
-        orderBy: asc(favoriteLists.createdAt),
-      });
-      if (targetList) {
-        const items = await db
-          .select({ photoId: favoriteItems.photoId })
-          .from(favoriteItems)
-          .where(eq(favoriteItems.listId, targetList.id));
-        for (const item of items) favPhotoIds.add(item.photoId);
-      }
+    const targetList = await db.query.favoriteLists.findFirst({
+      where: and(
+        listId ? eq(favoriteLists.id, listId) : undefined,
+        eq(favoriteLists.galleryId, gallery.id),
+        eq(favoriteLists.visitorId, visitorId),
+      ),
+      columns: { id: true },
+      orderBy: asc(favoriteLists.createdAt),
+    });
+    if (!targetList) return [];
+
+    const items = await db
+      .select({ photoId: favoriteItems.photoId })
+      .from(favoriteItems)
+      .where(eq(favoriteItems.listId, targetList.id));
+    return items.map((item) => item.photoId);
+  };
+
+  const [rawScenes, favPhotoIds] = await Promise.all([
+    db
+      .select({ id: scenes.id, name: scenes.name })
+      .from(scenes)
+      .where(eq(scenes.galleryId, gallery.id))
+      .orderBy(asc(scenes.sortOrder), asc(scenes.createdAt)),
+    loadFavoritePhotoIds(),
+  ]);
+
+  if (tab === "favorites" && (!favPhotoIds || favPhotoIds.length === 0)) {
+    return Response.json(
+      {
+        ok: true,
+        photos: [],
+        totalCount: 0,
+        offset,
+        limit,
+        hasMore: false,
+        nextCursor: null,
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
+
+  const conditions: SQL[] = [eq(photos.galleryId, gallery.id)];
+
+  // Role-based visibility pushed directly into SQL.
+  if (viewer.effectiveRole === "guest") {
+    conditions.push(eq(photos.hiddenByPhotographer, false));
+    conditions.push(eq(photos.hiddenByClient, false));
+  } else if (viewer.effectiveRole === "client") {
+    conditions.push(eq(photos.hiddenByPhotographer, false));
+  }
+
+  // Tab filter pushed directly into SQL.
+  if (tab === "hidden") {
+    conditions.push(
+      or(
+        eq(photos.hiddenByClient, true),
+        eq(photos.hiddenByPhotographer, true),
+      )!,
+    );
+  } else if (tab === "favorites" && favPhotoIds) {
+    conditions.push(inArray(photos.id, favPhotoIds));
+  } else {
+    conditions.push(eq(photos.hiddenByClient, false));
+    conditions.push(eq(photos.hiddenByPhotographer, false));
+    if (tab.startsWith("scene:")) {
+      conditions.push(eq(photos.sceneId, tab.slice("scene:".length)));
     }
   }
 
-  const tabFiltered = roleFiltered.filter((p) => {
-    const isHidden = p.hiddenByClient || p.hiddenByPhotographer;
-    if (tab === "hidden") return isHidden;
-    if (tab === "favorites") return Boolean(favPhotoIds?.has(p.id));
-    if (isHidden) return false;
-    if (tab.startsWith("scene:")) {
-      return p.sceneId === tab.slice("scene:".length);
-    }
-    return true;
-  });
+  const whereClause = and(...conditions);
+  const sceneNameMap = new Map(rawScenes.map((s) => [s.id, s.name]));
 
-  const mapped = sortGalleryPhotos(
-    tabFiltered.map((p) => ({
-      id: p.id,
-      sceneId: p.sceneId,
-      sceneName: p.sceneId ? (sceneNameMap.get(p.sceneId) ?? null) : null,
-      filename: p.filename,
-      width: Math.max(1, p.width),
-      height: Math.max(1, p.height),
-      alt: p.altText?.trim() || `${gallery.title} — ${p.filename}`,
-      sortOrder: p.sortOrder,
-      takenAt: p.takenAt ? p.takenAt.toISOString() : null,
-      createdAt: p.createdAt.toISOString(),
-      hiddenByClient: p.hiddenByClient,
-      hiddenByPhotographer: p.hiddenByPhotographer,
-    })),
-    sortMode,
+  const selectColumns = {
+    id: photos.id,
+    sceneId: photos.sceneId,
+    filename: photos.filename,
+    r2KeyPrefix: photos.r2KeyPrefix,
+    width: photos.width,
+    height: photos.height,
+    altText: photos.altText,
+    sortOrder: photos.sortOrder,
+    takenAt: photos.takenAt,
+    createdAt: photos.createdAt,
+    hiddenByClient: photos.hiddenByClient,
+    hiddenByPhotographer: photos.hiddenByPhotographer,
+  };
+
+  let pageRows: Array<{
+    id: string;
+    sceneId: string | null;
+    filename: string;
+    r2KeyPrefix: string;
+    width: number;
+    height: number;
+    altText: string | null;
+    sortOrder: number;
+    takenAt: Date | null;
+    createdAt: Date;
+    hiddenByClient: boolean;
+    hiddenByPhotographer: boolean;
+  }>;
+  let totalCount: number;
+  let hasMore: boolean;
+  let nextCursor: number | null;
+
+  if (sortMode === "filename_asc" || sortMode === "filename_desc") {
+    // Natural numeric filename collation (IMG_2 before IMG_10) runs in JS over slim rows.
+    const allMatched = await db
+      .select(selectColumns)
+      .from(photos)
+      .where(whereClause)
+      .orderBy(asc(photos.sortOrder), asc(photos.createdAt));
+    const sorted = sortGalleryPhotos(allMatched, sortMode);
+    const page = slicePage(sorted, offset, limit);
+    pageRows = page.items;
+    totalCount = page.totalCount;
+    hasMore = page.hasMore;
+    nextCursor = page.nextCursor;
+  } else {
+    const orderByClauses =
+      sortMode === "taken_asc"
+        ? [
+            sql`${photos.takenAt} ASC NULLS LAST`,
+            asc(photos.filename),
+            asc(photos.sortOrder),
+            asc(photos.createdAt),
+          ]
+        : sortMode === "taken_desc"
+          ? [
+              sql`${photos.takenAt} DESC NULLS LAST`,
+              desc(photos.filename),
+              asc(photos.sortOrder),
+              asc(photos.createdAt),
+            ]
+          : [asc(photos.sortOrder), asc(photos.createdAt), asc(photos.id)];
+
+    const [countRows, rows] = await Promise.all([
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(photos)
+        .where(whereClause),
+      db
+        .select(selectColumns)
+        .from(photos)
+        .where(whereClause)
+        .orderBy(...orderByClauses)
+        .limit(limit)
+        .offset(offset),
+    ]);
+
+    totalCount = Number(countRows[0]?.count ?? 0);
+    pageRows = rows;
+    hasMore = offset + pageRows.length < totalCount;
+    nextCursor = hasMore ? offset + pageRows.length : null;
+  }
+
+  const mediaNow = new Date();
+  const serialized = await Promise.all(
+    pageRows.map(async (p) => {
+      const urls = await buildPhotoMediaUrls({
+        env,
+        galleryId: gallery.id,
+        photoId: p.id,
+        r2KeyPrefix: p.r2KeyPrefix,
+        privacyMode: gallery.privacyMode,
+        now: mediaNow,
+      });
+      return {
+        id: p.id,
+        sceneId: p.sceneId,
+        sceneName: p.sceneId ? (sceneNameMap.get(p.sceneId) ?? null) : null,
+        filename: p.filename,
+        width: Math.max(1, p.width),
+        height: Math.max(1, p.height),
+        alt: p.altText?.trim() || `${gallery.title} — ${p.filename}`,
+        sortOrder: p.sortOrder,
+        takenAt: p.takenAt ? p.takenAt.toISOString() : null,
+        createdAt: p.createdAt.toISOString(),
+        hiddenByClient: p.hiddenByClient,
+        hiddenByPhotographer: p.hiddenByPhotographer,
+        thumbUrl: urls.thumbUrl,
+        webUrl: urls.webUrl,
+      };
+    }),
   );
-
-  const page = slicePage(mapped, offset, limit);
 
   return Response.json(
     {
       ok: true,
-      photos: page.items,
-      totalCount: page.totalCount,
-      offset: page.offset,
-      limit: page.limit,
-      hasMore: page.hasMore,
-      nextCursor: page.nextCursor,
+      photos: serialized,
+      totalCount,
+      offset,
+      limit,
+      hasMore,
+      nextCursor,
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );
