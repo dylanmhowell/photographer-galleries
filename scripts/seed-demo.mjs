@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "dotenv";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { createDb } from "../src/db/index.ts";
 import {
   blogStories,
@@ -146,6 +146,116 @@ export function validateDemoSeedConfig({
     demoStudioName: demoVars.DEMO_STUDIO_NAME?.trim() || DEFAULT_DEMO_STUDIO_NAME,
     r2Bucket: r2Bucket || "photographer-galleries-demo",
     appUrl: (demoVars.APP_URL || demoVars.PUBLIC_APP_URL || "http://localhost:4321").trim(),
+  };
+}
+
+/**
+ * Inspect existing photos in a demo gallery to determine whether the gallery
+ * already contains real uploaded photography (i.e. any photo whose filename is
+ * not one of the synthetic placeholder specs).
+ *
+ * When real photos are present, `seed-demo.mjs` preserves the gallery's photos,
+ * folders, cover selection, and blog stories instead of re-inserting synthetic
+ * placeholder rows over real photography.
+ *
+ * @template {{ id: string; filename: string }} TPhoto
+ * @param {readonly TPhoto[]} existingPhotos
+ * @param {readonly { filename: string }[]} specPhotos
+ */
+export function classifyGalleryPhotosForDemoSeed(existingPhotos, specPhotos) {
+  const syntheticNames = new Set(
+    specPhotos.map((p) => p.filename.trim().toLowerCase()),
+  );
+  /** @type {TPhoto[]} */
+  const realPhotos = [];
+  /** @type {TPhoto[]} */
+  const syntheticPhotos = [];
+
+  for (const photo of existingPhotos) {
+    const key = photo.filename.trim().toLowerCase();
+    if (syntheticNames.has(key)) {
+      syntheticPhotos.push(photo);
+    } else {
+      realPhotos.push(photo);
+    }
+  }
+
+  const hasRealPhotos = realPhotos.length > 0;
+  return {
+    realPhotos,
+    syntheticPhotos,
+    hasRealPhotos,
+    shouldSeedSyntheticPhotos: !hasRealPhotos,
+  };
+}
+
+/**
+ * Resolve `coverPhotoId` and `blocks` for a seeded blog story without
+ * clobbering existing story media when the linked gallery holds real photos.
+ *
+ * @param {{
+ *   existingStory: { coverPhotoId: string | null; blocks: unknown[] } | null | undefined;
+ *   galleryHasRealPhotos: boolean;
+ *   realPhotos: ReadonlyArray<{ id: string }>;
+ *   syntheticCoverPhotoId: string | null;
+ *   syntheticBlocks: ReadonlyArray<Record<string, unknown>>;
+ * }} opts
+ */
+export function resolveSeededBlogStoryMedia({
+  existingStory,
+  galleryHasRealPhotos,
+  realPhotos,
+  syntheticCoverPhotoId,
+  syntheticBlocks,
+}) {
+  if (!galleryHasRealPhotos) {
+    return {
+      coverPhotoId: syntheticCoverPhotoId,
+      blocks: syntheticBlocks,
+      preserved: false,
+    };
+  }
+
+  if (existingStory) {
+    return {
+      coverPhotoId: existingStory.coverPhotoId,
+      blocks: existingStory.blocks,
+      preserved: true,
+    };
+  }
+
+  // First-time story creation on a gallery that already has real photos:
+  // populate row slots sequentially from the real photos instead of empty synthetic IDs.
+  const layoutSlotCount = (layout, fallbackCount) => {
+    if (fallbackCount > 0) return fallbackCount;
+    if (layout === "2-up") return 2;
+    if (
+      layout === "3-up" ||
+      layout === "1-left-2-right" ||
+      layout === "2-left-1-right"
+    ) {
+      return 3;
+    }
+    return 1;
+  };
+  let cursor = 0;
+  const blocks = syntheticBlocks.map((block) => {
+    if (block.type !== "row" || !Array.isArray(block.photoIds)) {
+      return block;
+    }
+    const slotCount = layoutSlotCount(block.layout, block.photoIds.length);
+    const chosen = [];
+    for (let i = 0; i < slotCount && cursor < realPhotos.length; i += 1) {
+      chosen.push(realPhotos[cursor].id);
+      cursor += 1;
+    }
+    return { ...block, photoIds: chosen };
+  });
+
+  return {
+    coverPhotoId: realPhotos[0]?.id ?? null,
+    blocks,
+    preserved: false,
   };
 }
 
@@ -405,142 +515,167 @@ async function main() {
         gallery = created;
       }
 
-      // Upsert scenes deterministically by (galleryId, slug)
-      const sceneIdBySlug = new Map();
-      const existingScenes = await db
-        .select()
-        .from(scenes)
-        .where(eq(scenes.galleryId, gallery.id));
-      const existingScenesBySlug = new Map(existingScenes.map((s) => [s.slug, s]));
-
-      for (let i = 0; i < spec.scenes.length; i += 1) {
-        const s = spec.scenes[i];
-        const found = existingScenesBySlug.get(s.slug);
-        if (found) {
-          await db
-            .update(scenes)
-            .set({ name: s.name, sortOrder: i, updatedAt: now })
-            .where(eq(scenes.id, found.id));
-          sceneIdBySlug.set(s.slug, found.id);
-        } else {
-          const [inserted] = await db
-            .insert(scenes)
-            .values({
-              id: createId(),
-              galleryId: gallery.id,
-              name: s.name,
-              slug: s.slug,
-              sortOrder: i,
-            })
-            .returning();
-          sceneIdBySlug.set(s.slug, inserted.id);
-        }
-      }
-
-      // Upsert photos deterministically by (galleryId, filename)
+      // Inspect existing photos first: if the gallery already has real uploaded
+      // photos, preserve its photos, folders, cover selection, and stories
+      // instead of re-inserting synthetic placeholder rows on top of them.
       const existingPhotos = await db
         .select()
         .from(photos)
-        .where(eq(photos.galleryId, gallery.id));
-      const existingByFilename = new Map(
-        existingPhotos.map((p) => [p.filename.toLowerCase(), p]),
+        .where(eq(photos.galleryId, gallery.id))
+        .orderBy(asc(photos.sortOrder), asc(photos.createdAt));
+
+      const photoClassification = classifyGalleryPhotosForDemoSeed(
+        existingPhotos,
+        spec.photos,
       );
+      const { realPhotos, hasRealPhotos, shouldSeedSyntheticPhotos } =
+        photoClassification;
 
       const photoRecordsByFilename = new Map();
-      let coverPhotoId = null;
 
-      for (let i = 0; i < spec.photos.length; i += 1) {
-        const pSpec = spec.photos[i];
-        const sceneId = sceneIdBySlug.get(pSpec.sceneSlug) ?? null;
-        const found = existingByFilename.get(pSpec.filename.toLowerCase());
-        const needsUpload = !args.skipR2 && (!found || args.forceR2);
+      if (shouldSeedSyntheticPhotos) {
+        // Upsert scenes deterministically by (galleryId, slug)
+        const sceneIdBySlug = new Map();
+        const existingScenes = await db
+          .select()
+          .from(scenes)
+          .where(eq(scenes.galleryId, gallery.id));
+        const existingScenesBySlug = new Map(existingScenes.map((s) => [s.slug, s]));
 
-        const photoId = found?.id ?? createId();
-        const r2KeyPrefix =
-          found?.r2KeyPrefix ?? buildPhotoKeyPrefix(studio.id, gallery.id, photoId);
-
-        let variants = null;
-        if (!found || needsUpload) {
-          variants = generateDemoPhotoVariants(pSpec.art);
-        }
-
-        if (needsUpload && variants) {
-          const items = [
-            ["thumb", variants.thumbBuffer],
-            ["web", variants.webBuffer],
-            ["full", variants.fullBuffer],
-          ];
-          for (const [variant, bytes] of items) {
-            uploadTransport = await uploadToR2({
-              demoVars,
-              bucketName: cfg.r2Bucket,
-              key: photoObjectKey(r2KeyPrefix, variant),
-              contentType: photoVariantContentType(variant),
-              bytes,
-              tmpDir,
-            });
-            uploadedObjects += 1;
+        for (let i = 0; i < spec.scenes.length; i += 1) {
+          const s = spec.scenes[i];
+          const found = existingScenesBySlug.get(s.slug);
+          if (found) {
+            await db
+              .update(scenes)
+              .set({ name: s.name, sortOrder: i, updatedAt: now })
+              .where(eq(scenes.id, found.id));
+            sceneIdBySlug.set(s.slug, found.id);
+          } else {
+            const [inserted] = await db
+              .insert(scenes)
+              .values({
+                id: createId(),
+                galleryId: gallery.id,
+                name: s.name,
+                slug: s.slug,
+                sortOrder: i,
+              })
+              .returning();
+            sceneIdBySlug.set(s.slug, inserted.id);
           }
         }
 
-        if (found) {
-          const [updated] = await db
-            .update(photos)
-            .set({
-              sceneId,
-              altText: pSpec.altText,
-              sortOrder: i,
-              hiddenByClient: Boolean(pSpec.hiddenByClient),
-              ...(variants
-                ? {
-                    width: variants.width,
-                    height: variants.height,
-                    fullBytes: variants.fullBytes,
-                    fullCrc32: variants.fullCrc32,
-                    webBytes: variants.webBytes,
-                    webCrc32: variants.webCrc32,
-                    thumbBytes: variants.thumbBytes,
-                  }
-                : {}),
-            })
-            .where(eq(photos.id, found.id))
-            .returning();
-          photoRecordsByFilename.set(pSpec.filename, updated ?? found);
-        } else {
-          const [inserted] = await db
-            .insert(photos)
-            .values({
-              id: photoId,
-              galleryId: gallery.id,
-              sceneId,
-              filename: pSpec.filename,
-              r2KeyPrefix,
-              mimeType: "image/jpeg",
-              width: variants.width,
-              height: variants.height,
-              fullBytes: variants.fullBytes,
-              fullCrc32: variants.fullCrc32,
-              webBytes: variants.webBytes,
-              webCrc32: variants.webCrc32,
-              thumbBytes: variants.thumbBytes,
-              altText: pSpec.altText,
-              sortOrder: i,
-              hiddenByClient: Boolean(pSpec.hiddenByClient),
-            })
-            .returning();
-          photoRecordsByFilename.set(pSpec.filename, inserted);
+        const existingByFilename = new Map(
+          existingPhotos.map((p) => [p.filename.toLowerCase(), p]),
+        );
+
+        let coverPhotoId = null;
+
+        for (let i = 0; i < spec.photos.length; i += 1) {
+          const pSpec = spec.photos[i];
+          const sceneId = sceneIdBySlug.get(pSpec.sceneSlug) ?? null;
+          const found = existingByFilename.get(pSpec.filename.toLowerCase());
+          const needsUpload = !args.skipR2 && (!found || args.forceR2);
+
+          const photoId = found?.id ?? createId();
+          const r2KeyPrefix =
+            found?.r2KeyPrefix ?? buildPhotoKeyPrefix(studio.id, gallery.id, photoId);
+
+          let variants = null;
+          if (!found || needsUpload) {
+            variants = generateDemoPhotoVariants(pSpec.art);
+          }
+
+          if (needsUpload && variants) {
+            const items = [
+              ["thumb", variants.thumbBuffer],
+              ["web", variants.webBuffer],
+              ["full", variants.fullBuffer],
+            ];
+            for (const [variant, bytes] of items) {
+              uploadTransport = await uploadToR2({
+                demoVars,
+                bucketName: cfg.r2Bucket,
+                key: photoObjectKey(r2KeyPrefix, variant),
+                contentType: photoVariantContentType(variant),
+                bytes,
+                tmpDir,
+              });
+              uploadedObjects += 1;
+            }
+          }
+
+          if (found) {
+            const [updated] = await db
+              .update(photos)
+              .set({
+                sceneId,
+                altText: pSpec.altText,
+                sortOrder: i,
+                hiddenByClient: Boolean(pSpec.hiddenByClient),
+                ...(variants
+                  ? {
+                      width: variants.width,
+                      height: variants.height,
+                      fullBytes: variants.fullBytes,
+                      fullCrc32: variants.fullCrc32,
+                      webBytes: variants.webBytes,
+                      webCrc32: variants.webCrc32,
+                      thumbBytes: variants.thumbBytes,
+                    }
+                  : {}),
+              })
+              .where(eq(photos.id, found.id))
+              .returning();
+            photoRecordsByFilename.set(pSpec.filename, updated ?? found);
+          } else {
+            const [inserted] = await db
+              .insert(photos)
+              .values({
+                id: photoId,
+                galleryId: gallery.id,
+                sceneId,
+                filename: pSpec.filename,
+                r2KeyPrefix,
+                mimeType: "image/jpeg",
+                width: variants.width,
+                height: variants.height,
+                fullBytes: variants.fullBytes,
+                fullCrc32: variants.fullCrc32,
+                webBytes: variants.webBytes,
+                webCrc32: variants.webCrc32,
+                thumbBytes: variants.thumbBytes,
+                altText: pSpec.altText,
+                sortOrder: i,
+                hiddenByClient: Boolean(pSpec.hiddenByClient),
+              })
+              .returning();
+            photoRecordsByFilename.set(pSpec.filename, inserted);
+          }
+
+          if (pSpec.isCover) {
+            coverPhotoId = photoId;
+          }
         }
 
-        if (pSpec.isCover) {
-          coverPhotoId = photoId;
+        if (coverPhotoId) {
+          await db
+            .update(galleries)
+            .set({ coverPhotoId, updatedAt: now })
+            .where(eq(galleries.id, gallery.id));
         }
-      }
-
-      if (coverPhotoId) {
-        await db
-          .update(galleries)
-          .set({ coverPhotoId, updatedAt: now })
-          .where(eq(galleries.id, gallery.id));
+      } else {
+        const existingPhotoIds = new Set(existingPhotos.map((p) => p.id));
+        if (
+          realPhotos.length > 0 &&
+          (!gallery.coverPhotoId || !existingPhotoIds.has(gallery.coverPhotoId))
+        ) {
+          await db
+            .update(galleries)
+            .set({ coverPhotoId: realPhotos[0].id, updatedAt: now })
+            .where(eq(galleries.id, gallery.id));
+        }
       }
 
       // Seed realistic sample visitor & Favorites list on the wedding gallery
@@ -610,18 +745,20 @@ async function main() {
           favList = inserted;
         }
 
-        for (const pSpec of spec.photos) {
-          if (!pSpec.favorite) continue;
-          const record = photoRecordsByFilename.get(pSpec.filename);
-          if (!record) continue;
-          await db
-            .insert(favoriteItems)
-            .values({
-              id: createId(),
-              listId: favList.id,
-              photoId: record.id,
-            })
-            .onConflictDoNothing();
+        if (shouldSeedSyntheticPhotos) {
+          for (const pSpec of spec.photos) {
+            if (!pSpec.favorite) continue;
+            const record = photoRecordsByFilename.get(pSpec.filename);
+            if (!record) continue;
+            await db
+              .insert(favoriteItems)
+              .values({
+                id: createId(),
+                listId: favList.id,
+                photoId: record.id,
+              })
+              .onConflictDoNothing();
+          }
         }
 
         // Seed idempotent sample analytics events (client, identified guest, and anonymous guest)
@@ -630,7 +767,9 @@ async function main() {
           columns: { id: true },
         });
         if (!existingEvent) {
-          const seededPhotos = Array.from(photoRecordsByFilename.values());
+          const seededPhotos = hasRealPhotos
+            ? realPhotos
+            : Array.from(photoRecordsByFilename.values());
           const dayMs = 24 * 60 * 60 * 1000;
           const sampleEvents = [];
           const pickPhoto = (idx) => seededPhotos[idx % seededPhotos.length]?.id ?? null;
@@ -784,10 +923,14 @@ async function main() {
 
       seededPhotosByGallerySlug.set(spec.slug, {
         gallery,
+        hasRealPhotos,
+        realPhotos,
         photosByFilename: photoRecordsByFilename,
       });
       console.log(
-        `  Gallery [${spec.privacyMode}]: /g/${gallery.slug} (${spec.photos.length} photos)`,
+        hasRealPhotos
+          ? `  Gallery [${spec.privacyMode}]: /g/${gallery.slug} (preserved ${realPhotos.length} existing real photos)`
+          : `  Gallery [${spec.privacyMode}]: /g/${gallery.slug} (${spec.photos.length} photos)`,
       );
     }
 
@@ -880,6 +1023,7 @@ async function main() {
         title: "Payette Lake Summer Wedding in McCall, Idaho",
         description:
           "A warm lakeside celebration surrounded by towering pines, timber docks, and golden mountain light in McCall, Idaho.",
+        galleryData: weddingData,
         galleryId: weddingData.gallery.id,
         coverPhotoId: pId(weddingData, "CL_0101_Payette_Lake_Hero.jpg"),
         categories: ["Weddings", "Idaho Weddings"],
@@ -892,6 +1036,7 @@ async function main() {
         title: "Golden Hour in the Boise Foothills",
         description:
           "Relaxed autumn family portraits bathed in warm October light along the Boise Foothills trails.",
+        galleryData: familyData,
         galleryId: familyData.gallery.id,
         coverPhotoId: pId(familyData, "CL_0401_Foothills_Horizon.jpg"),
         categories: ["Families", "Portraits"],
@@ -906,6 +1051,14 @@ async function main() {
         where: eq(blogStories.slug, storySpec.slug),
       });
 
+      const resolvedMedia = resolveSeededBlogStoryMedia({
+        existingStory,
+        galleryHasRealPhotos: Boolean(storySpec.galleryData?.hasRealPhotos),
+        realPhotos: storySpec.galleryData?.realPhotos ?? [],
+        syntheticCoverPhotoId: storySpec.coverPhotoId,
+        syntheticBlocks: storySpec.blocks,
+      });
+
       if (existingStory) {
         if (existingStory.studioId !== studio.id) {
           throw new Error(
@@ -918,11 +1071,11 @@ async function main() {
             title: storySpec.title,
             description: storySpec.description,
             galleryId: storySpec.galleryId,
-            coverPhotoId: storySpec.coverPhotoId,
+            coverPhotoId: resolvedMedia.coverPhotoId,
             categories: storySpec.categories,
             tags: storySpec.tags,
             pubDate: storySpec.pubDate,
-            blocks: storySpec.blocks,
+            blocks: resolvedMedia.blocks,
             published: true,
             publishedAt: existingStory.publishedAt ?? now,
             updatedAt: now,
@@ -937,16 +1090,20 @@ async function main() {
           title: storySpec.title,
           description: storySpec.description,
           pubDate: storySpec.pubDate,
-          coverPhotoId: storySpec.coverPhotoId,
+          coverPhotoId: resolvedMedia.coverPhotoId,
           categories: storySpec.categories,
           tags: storySpec.tags,
-          blocks: storySpec.blocks,
+          blocks: resolvedMedia.blocks,
           published: true,
           publishedAt: now,
         });
       }
 
-      console.log(`  Blog Story [published]: /api/public/stories/${storySpec.slug}`);
+      console.log(
+        resolvedMedia.preserved
+          ? `  Blog Story [published]: /api/public/stories/${storySpec.slug} (preserved existing real-photo layout)`
+          : `  Blog Story [published]: /api/public/stories/${storySpec.slug}`,
+      );
     }
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
