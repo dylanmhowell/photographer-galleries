@@ -14,6 +14,7 @@ Deployment settings live in gitignored env files so this repo stays safe to fork
 
 - **Studio (live):** `.env.local` — `CF_WORKER_NAME` (default `photographer-galleries`), `CF_DOMAIN` (optional custom domain), `CF_SESSION_KV_ID` (optional KV namespace ID), `CF_R2_BUCKET` (private R2 bucket name), plus Neon `production` branch URLs and app secrets. Deploy with `npm run deploy`.
 - **Public demo (optional):** `.env.demo` — `CF_DEMO_WORKER_NAME` (default `photographer-galleries-demo`), `CF_DEMO_DOMAIN`, `CF_DEMO_SESSION_KV_ID`, `CF_DEMO_R2_BUCKET` (separate sample bucket), plus Neon `demo` branch URLs and `DEMO_*` secrets. Deploy with `npm run deploy:demo`. Never enable `DEMO_*` secrets on the studio Worker.
+- **Cloudflare Workers Builds (optional auto-deploy on push to `main`):** Connect the repo under **Workers & Pages → `<worker>` → Settings → Builds** using `npm run build` (studio) or `npm run build:demo` (demo) as the Build command and `npm run deploy:prebuilt` as the Deploy command, with `CF_*` values as Build variables. Keep runtime secrets on the Worker and keep `DATABASE_URL_UNPOOLED` / migrations off Cloudflare.
 
 ### Setting up a new self-hosted deployment
 
