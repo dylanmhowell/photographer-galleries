@@ -102,6 +102,10 @@ function initGalleryBulkActions(): void {
   const unfavBtn = root.querySelector<HTMLButtonElement>("[data-bulk-unfavorite]");
   const deleteBtn = root.querySelector<HTMLButtonElement>("[data-bulk-delete]");
   const errorEl = root.querySelector<HTMLElement>("[data-bulk-error]");
+  const reorderStatusEl = root.querySelector<HTMLElement>(
+    "[data-photo-reorder-status]",
+  );
+  const canDragReorder = activeSort === "default" && !isDemo;
 
   const cardById = new Map<string, HTMLElement>();
   let orderedIds: string[] = [];
@@ -250,6 +254,9 @@ function initGalleryBulkActions(): void {
     card.dataset.photoId = photo.id;
     card.dataset.orientation = photo.orientation;
     card.dataset.isCover = photo.isCover ? "1" : "0";
+    if (canDragReorder) {
+      card.draggable = true;
+    }
     card.className = [
       "overflow-hidden rounded-xl border bg-white transition",
       photo.isCover
@@ -627,6 +634,116 @@ function initGalleryBulkActions(): void {
       }
     }
   });
+
+  // Drag-and-drop photo reordering (active when viewing Gallery order)
+  if (canDragReorder) {
+    let draggedCard: HTMLElement | null = null;
+    let savingPhotoOrder = false;
+
+    function setReorderStatus(message: string, isError = false): void {
+      if (!reorderStatusEl) return;
+      if (!message) {
+        reorderStatusEl.hidden = true;
+        reorderStatusEl.textContent = "";
+        return;
+      }
+      reorderStatusEl.hidden = false;
+      reorderStatusEl.textContent = message;
+      reorderStatusEl.className = isError
+        ? "text-xs font-semibold text-rose-700"
+        : "text-xs font-semibold text-teal-800";
+    }
+
+    async function persistPhotoOrder(): Promise<void> {
+      if (savingPhotoOrder) return;
+      const nextIds = Array.from(
+        photoGrid!.querySelectorAll<HTMLElement>("[data-photo-card]"),
+      )
+        .map((c) => c.dataset.photoId || "")
+        .filter(Boolean);
+      if (nextIds.length <= 1) return;
+
+      orderedIds = nextIds;
+      savingPhotoOrder = true;
+      setReorderStatus("Saving photo order…");
+
+      try {
+        const res = await fetch(
+          `/api/galleries/${encodeURIComponent(galleryId!)}/photos/reorder`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify({
+              photoIds: nextIds,
+              sceneFilter: activeScene,
+            }),
+          },
+        );
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+        } | null;
+        if (!res.ok || !data?.ok) {
+          setReorderStatus("Could not save photo order.", true);
+        } else {
+          setReorderStatus("Photo order saved.");
+          window.setTimeout(() => setReorderStatus(""), 2500);
+        }
+      } catch {
+        setReorderStatus("Network error saving photo order.", true);
+      } finally {
+        savingPhotoOrder = false;
+      }
+    }
+
+    photoGrid.addEventListener("dragstart", (event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, button, form, a")) {
+        event.preventDefault();
+        return;
+      }
+      const card = target?.closest<HTMLElement>("[data-photo-card]");
+      if (!card || savingPhotoOrder) {
+        event.preventDefault();
+        return;
+      }
+      draggedCard = card;
+      card.classList.add("opacity-50");
+      event.dataTransfer?.setData("text/plain", card.dataset.photoId || "");
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+      }
+    });
+
+    photoGrid.addEventListener("dragover", (event) => {
+      if (!draggedCard) return;
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
+      }
+      const overCard = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+        "[data-photo-card]",
+      );
+      if (!overCard || overCard === draggedCard) return;
+      const rect = overCard.getBoundingClientRect();
+      const after = event.clientX > rect.left + rect.width / 2;
+      if (after) {
+        photoGrid.insertBefore(draggedCard, overCard.nextElementSibling);
+      } else {
+        photoGrid.insertBefore(draggedCard, overCard);
+      }
+    });
+
+    photoGrid.addEventListener("dragend", () => {
+      if (!draggedCard) return;
+      draggedCard.classList.remove("opacity-50");
+      draggedCard = null;
+      void persistPhotoOrder();
+    });
+  }
 
   loadMoreBtn?.addEventListener("click", () => {
     void fetchEditorPhotosPage({ replace: false });

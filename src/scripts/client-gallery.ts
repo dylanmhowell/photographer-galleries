@@ -67,12 +67,13 @@ type DownloadManifestPart = {
   zipBytes: number;
   filename: string;
   url: string;
+  usePost?: boolean;
 };
 
 type DownloadManifestResponse = {
   ok: boolean;
   size: "web" | "full";
-  scope: "gallery" | "scene" | "favorites";
+  scope: "gallery" | "scene" | "favorites" | "selection";
   scopeLabel: string;
   requiresPin: boolean;
   photoCount: number;
@@ -113,8 +114,30 @@ function triggerFileDownload(url: string): void {
   link.remove();
 }
 
+function triggerPostFileDownload(
+  actionUrl: string,
+  fields: Record<string, string>,
+): void {
+  const form = document.createElement("form");
+  form.method = "POST";
+  form.action = actionUrl;
+  form.style.display = "none";
+  for (const [key, value] of Object.entries(fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = key;
+    input.value = value;
+    form.appendChild(input);
+  }
+  document.body.appendChild(form);
+  form.submit();
+  form.remove();
+}
+
 type TileControls = {
   badge: HTMLElement | null;
+  noteBadge: HTMLElement | null;
+  selectBadge: HTMLElement | null;
   favBtn: HTMLButtonElement | null;
   hideBtn: HTMLButtonElement | null;
   rendered: string;
@@ -149,6 +172,8 @@ function initClientGallery(): void {
     tileMap.set(id, tile);
     tileControlsMap.set(id, {
       badge: tile.querySelector<HTMLElement>("[data-tile-hidden-badge]"),
+      noteBadge: tile.querySelector<HTMLElement>("[data-tile-note-badge]"),
+      selectBadge: tile.querySelector<HTMLElement>("[data-tile-select-badge]"),
       favBtn: tile.querySelector<HTMLButtonElement>("[data-fav-toggle]"),
       hideBtn: tile.querySelector<HTMLButtonElement>("[data-hide-toggle]"),
       rendered: "",
@@ -166,6 +191,8 @@ function initClientGallery(): void {
     ? "full"
     : "web";
   let manifestRequestSeq = 0;
+  let selectMode = false;
+  const selectedDownloadIds = new Set<string>();
 
   const isPaginated = Boolean(state.pagination?.enabled);
   const pageSize = state.pagination?.pageSize ?? 60;
@@ -186,6 +213,27 @@ function initClientGallery(): void {
   const paginationStatus = root.querySelector<HTMLElement>("[data-grid-pagination-status]");
   const loadMoreBtn = root.querySelector<HTMLButtonElement>("[data-grid-load-more]");
   const gridSentinel = root.querySelector<HTMLElement>("[data-grid-sentinel]");
+  const selectModeToggle = root.querySelector<HTMLButtonElement>(
+    "[data-select-mode-toggle]",
+  );
+  const selectionBar = root.querySelector<HTMLElement>(
+    "[data-client-selection-bar]",
+  );
+  const selectionCountEl = root.querySelector<HTMLElement>(
+    "[data-client-selection-count]",
+  );
+  const selectVisibleBtn = root.querySelector<HTMLButtonElement>(
+    "[data-client-select-visible]",
+  );
+  const selectClearBtn = root.querySelector<HTMLButtonElement>(
+    "[data-client-select-clear]",
+  );
+  const downloadSelectedBtn = root.querySelector<HTMLButtonElement>(
+    "[data-client-download-selected]",
+  );
+  const selectDoneBtn = root.querySelector<HTMLButtonElement>(
+    "[data-client-select-done]",
+  );
   const sortSelect = root.querySelector(
     "[data-gallery-sort-select]",
   ) as HTMLSelectElement | null;
@@ -228,6 +276,10 @@ function initClientGallery(): void {
   const lbHideLabel = root.querySelector<HTMLElement>("[data-lb-hide-label]");
   const lbDlWeb = root.querySelector<HTMLAnchorElement>("[data-lb-dl-web]");
   const lbDlFull = root.querySelector<HTMLButtonElement>("[data-lb-dl-full]");
+  const lbNoteForm = root.querySelector<HTMLFormElement>("[data-lb-note-form]");
+  const lbNoteInput = root.querySelector<HTMLInputElement>("[data-lb-note-input]");
+  const lbNoteSaveBtn = root.querySelector<HTMLButtonElement>("[data-lb-note-save]");
+  const lbNoteStatus = root.querySelector<HTMLElement>("[data-lb-note-status]");
 
   // Modals
   const newListModal = root.querySelector<HTMLElement>("[data-modal-new-list]");
@@ -300,10 +352,56 @@ function initClientGallery(): void {
     return state.photos.filter((p) => matchesTab(p, activeTab, favSet));
   }
 
+  function getActiveFavoriteNote(photoId: string): string {
+    return getActiveList()?.notes?.[photoId] ?? "";
+  }
+
+  function syncSelectionBar(): void {
+    if (selectModeToggle) {
+      selectModeToggle.setAttribute("aria-pressed", selectMode ? "true" : "false");
+      selectModeToggle.className = selectMode
+        ? "inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)] px-2.5 py-1.5 text-xs font-semibold text-white transition"
+        : "inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-2.5 py-1.5 text-xs font-semibold text-[var(--color-ink)] transition hover:border-[var(--color-accent)]";
+    }
+    if (selectionBar) {
+      selectionBar.hidden = !selectMode;
+    }
+    setText(selectionCountEl, String(selectedDownloadIds.size));
+    if (downloadSelectedBtn) {
+      downloadSelectedBtn.disabled = selectedDownloadIds.size === 0;
+    }
+    if (selectClearBtn) {
+      selectClearBtn.disabled = selectedDownloadIds.size === 0;
+    }
+  }
+
+  function toggleDownloadSelection(photoId: string): void {
+    if (selectedDownloadIds.has(photoId)) {
+      selectedDownloadIds.delete(photoId);
+    } else {
+      selectedDownloadIds.add(photoId);
+    }
+    syncSelectionBar();
+    const photo = photoMap.get(photoId);
+    if (photo) {
+      updateTileControls(photo, getActiveFavoriteSet());
+    }
+  }
+
+  function setSelectMode(enabled: boolean): void {
+    selectMode = enabled;
+    if (!enabled) {
+      selectedDownloadIds.clear();
+    }
+    syncSelectionBar();
+    renderGridAndCounts();
+  }
+
   function createPhotoTile(photo: ClientPhoto, favSet: Set<string>): HTMLElement {
     const ar = Number((Math.max(1, photo.width) / Math.max(1, photo.height)).toFixed(4));
     const isFav = favSet.has(photo.id);
     const isHidden = isPhotoInHiddenTab(photo);
+    const note = getActiveFavoriteNote(photo.id);
 
     const figure = document.createElement("figure");
     figure.className = "gallery-tile";
@@ -328,6 +426,23 @@ function initClientGallery(): void {
     img.decoding = "async";
     frameBtn.appendChild(img);
     figure.appendChild(frameBtn);
+
+    const selectBadge = document.createElement("span");
+    selectBadge.dataset.tileSelectBadge = "";
+    selectBadge.hidden = !selectMode;
+    selectBadge.setAttribute("aria-hidden", "true");
+    selectBadge.className =
+      "pointer-events-none absolute right-2 top-2 flex size-6 items-center justify-center rounded-full border-2 border-white bg-black/50 text-xs font-bold text-white shadow-sm backdrop-blur-xs";
+    figure.appendChild(selectBadge);
+
+    const noteBadge = document.createElement("span");
+    noteBadge.dataset.tileNoteBadge = "";
+    noteBadge.hidden = !note || isHidden;
+    noteBadge.title = note;
+    noteBadge.textContent = note;
+    noteBadge.className =
+      "pointer-events-none absolute left-2 top-2 max-w-[calc(100%-3rem)] truncate rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm";
+    figure.appendChild(noteBadge);
 
     let badge: HTMLElement | null = null;
     if (isHidden || state.canHide) {
@@ -397,9 +512,11 @@ function initClientGallery(): void {
     tileMap.set(photo.id, figure);
     tileControlsMap.set(photo.id, {
       badge,
+      noteBadge,
+      selectBadge,
       favBtn,
       hideBtn,
-      rendered: `${isFav ? 1 : 0}${photo.hiddenByClient ? 1 : 0}`,
+      rendered: "",
     });
 
     return figure;
@@ -570,18 +687,37 @@ function initClientGallery(): void {
     if (!tile || !controls) return;
 
     const isFav = favSet.has(photo.id);
-    const rendered = `${isFav ? 1 : 0}${photo.hiddenByClient ? 1 : 0}`;
+    const note = getActiveFavoriteNote(photo.id);
+    const isSelectedForDl = selectMode && selectedDownloadIds.has(photo.id);
+    const rendered = `${isFav ? 1 : 0}|${photo.hiddenByClient ? 1 : 0}|${selectMode ? 1 : 0}|${isSelectedForDl ? 1 : 0}|${note}`;
     if (controls.rendered === rendered) return;
     controls.rendered = rendered;
 
-    const { badge, favBtn, hideBtn } = controls;
+    const { badge, noteBadge, selectBadge, favBtn, hideBtn } = controls;
     tile.dataset.hiddenClient = photo.hiddenByClient ? "1" : "0";
+    tile.classList.toggle("ring-2", isSelectedForDl);
+    tile.classList.toggle("ring-[var(--color-accent)]", isSelectedForDl);
 
     if (badge) {
       badge.hidden = !isPhotoInHiddenTab(photo);
       badge.textContent = photo.hiddenByPhotographer
         ? "Hidden (Admin)"
         : "Hidden from guests";
+    }
+
+    if (noteBadge) {
+      const showNote = Boolean(note) && !isPhotoInHiddenTab(photo);
+      noteBadge.hidden = !showNote;
+      noteBadge.textContent = note;
+      noteBadge.title = note;
+    }
+
+    if (selectBadge) {
+      selectBadge.hidden = !selectMode;
+      selectBadge.textContent = isSelectedForDl ? "✓" : "";
+      selectBadge.className = isSelectedForDl
+        ? "pointer-events-none absolute right-2 top-2 flex size-6 items-center justify-center rounded-full border-2 border-white bg-[var(--color-accent)] text-xs font-bold text-white shadow-sm"
+        : "pointer-events-none absolute right-2 top-2 flex size-6 items-center justify-center rounded-full border-2 border-white bg-black/50 text-xs font-bold text-white shadow-sm backdrop-blur-xs";
     }
 
     if (favBtn) {
@@ -752,6 +888,14 @@ function initClientGallery(): void {
       lbDlWeb.href = `/media/${state.galleryId}/${photo.id}/web?download=1`;
     }
 
+    if (lbNoteInput && document.activeElement !== lbNoteInput) {
+      lbNoteInput.value = getActiveFavoriteNote(photo.id);
+    }
+    if (lbNoteStatus) {
+      lbNoteStatus.hidden = true;
+      lbNoteStatus.textContent = "";
+    }
+
     // Preload adjacent web-res images for instant next/prev navigation.
     if (idx >= 0 && list.length > 1 && preloadedAroundId !== photo.id) {
       preloadedAroundId = photo.id;
@@ -839,6 +983,13 @@ function initClientGallery(): void {
     allOpt.textContent = "Full Gallery (all visible photos)";
     dlScopeSelect.appendChild(allOpt);
 
+    if (selectedDownloadIds.size > 0) {
+      const selOpt = document.createElement("option");
+      selOpt.value = "selection";
+      selOpt.textContent = `Selected photos (${selectedDownloadIds.size})`;
+      dlScopeSelect.appendChild(selOpt);
+    }
+
     const sectionSingular = state.sectionLabel?.singular?.trim() || "Folder";
     for (const scene of state.scenes ?? []) {
       const opt = document.createElement("option");
@@ -889,6 +1040,8 @@ function initClientGallery(): void {
 
     const params = new URLSearchParams();
     params.set("size", selectedDownloadSize);
+    const isSelectionScope = scopeVal === "selection" && selectedDownloadIds.size > 0;
+    const selectionList = isSelectionScope ? Array.from(selectedDownloadIds) : [];
     if (scopeVal.startsWith("scene:")) {
       params.set("sceneId", scopeVal.slice("scene:".length));
     } else if (scopeVal.startsWith(favoritesPrefix)) {
@@ -896,9 +1049,21 @@ function initClientGallery(): void {
     }
 
     try {
-      const res = await fetch(`${apiBase}/download/manifest?${params.toString()}`, {
-        headers: { Accept: "application/json" },
-      });
+      const res = isSelectionScope
+        ? await fetch(`${apiBase}/download/manifest`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify({
+              size: selectedDownloadSize,
+              photoIds: selectionList,
+            }),
+          })
+        : await fetch(`${apiBase}/download/manifest?${params.toString()}`, {
+            headers: { Accept: "application/json" },
+          });
       if (seq !== manifestRequestSeq) return;
 
       if (!res.ok) {
@@ -935,7 +1100,7 @@ function initClientGallery(): void {
             ? `Enter PIN & Download ZIP (${sizeLabel})`
             : `Download ZIP (${sizeLabel})`;
         btn.addEventListener("click", () => {
-          triggerZipPartDownload(part.url, data.size === "full", btn);
+          triggerZipPartDownload(part, data.size === "full", selectionList, btn);
         });
         dlPartsEl.appendChild(btn);
       } else {
@@ -953,7 +1118,7 @@ function initClientGallery(): void {
           btn.appendChild(left);
           btn.appendChild(right);
           btn.addEventListener("click", () => {
-            triggerZipPartDownload(part.url, data.size === "full", btn, right);
+            triggerZipPartDownload(part, data.size === "full", selectionList, btn, right);
           });
           dlPartsEl.appendChild(btn);
         }
@@ -969,13 +1134,22 @@ function initClientGallery(): void {
   }
 
   function triggerZipPartDownload(
-    url: string,
+    part: DownloadManifestPart,
     isFullRes: boolean,
+    selectionIds: string[],
     buttonEl: HTMLButtonElement,
     statusBadgeEl?: HTMLElement,
   ): void {
     const run = () => {
-      triggerFileDownload(url);
+      if (part.usePost && selectionIds.length > 0) {
+        triggerPostFileDownload(`${apiBase}/download`, {
+          size: isFullRes ? "full" : "web",
+          photoIds: selectionIds.join(","),
+          part: String(part.partNumber),
+        });
+      } else {
+        triggerFileDownload(part.url);
+      }
       if (statusBadgeEl) {
         statusBadgeEl.textContent = "Downloading…";
       } else {
@@ -998,7 +1172,9 @@ function initClientGallery(): void {
   function openDownloadModal(preset: string): void {
     if (!downloadModal) return;
     let preferredScope = "gallery";
-    if (preset === "favorites") {
+    if (preset === "selection" && selectedDownloadIds.size > 0) {
+      preferredScope = "selection";
+    } else if (preset === "favorites") {
       const list = getActiveList();
       if (list && list.photoIds.length > 0) {
         preferredScope = `favorites:${list.id}`;
@@ -1231,7 +1407,127 @@ function initClientGallery(): void {
     renderGridAndCounts();
   }
 
+  async function saveFavoriteNote(photoId: string, rawNote: string): Promise<void> {
+    if (state.requiresEmailForFavorites) {
+      openGuestEmailModal(async () => {
+        await saveFavoriteNote(photoId, rawNote);
+      });
+      return;
+    }
+
+    if (favoriteSync.hasPending()) {
+      await favoriteSync.settled();
+    }
+
+    const activeList = getActiveList();
+    if (lbNoteSaveBtn) lbNoteSaveBtn.disabled = true;
+
+    try {
+      const res = await fetch(`${apiBase}/favorites/note`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          photoId,
+          listId: activeList ? favoriteSync.resolveListId(activeList.id) : undefined,
+          note: rawNote,
+        }),
+      });
+
+      if (res.status === 401) {
+        state.requiresEmailForFavorites = true;
+        openGuestEmailModal(async () => {
+          await saveFavoriteNote(photoId, rawNote);
+        });
+        return;
+      }
+
+      if (!res.ok) {
+        showFavoritesError("Couldn't save that note. Please try again.");
+        return;
+      }
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        list?: { id: string; name: string } | null;
+        favorited?: boolean;
+        note?: string | null;
+      };
+      if (!data.ok) return;
+
+      if (data.list) {
+        let target = state.favoriteLists.find((l) => l.id === data.list!.id);
+        if (!target) {
+          target = {
+            id: data.list.id,
+            name: data.list.name,
+            photoIds: [],
+            notes: {},
+          };
+          state.favoriteLists.push(target);
+        }
+        activeListId = target.id;
+        if (data.favorited && !target.photoIds.includes(photoId)) {
+          target.photoIds.push(photoId);
+        }
+        if (!target.notes) target.notes = {};
+        if (data.note) {
+          target.notes[photoId] = data.note;
+        } else {
+          delete target.notes[photoId];
+        }
+      }
+
+      renderGridAndCounts();
+      if (lbNoteInput && lightboxPhotoId === photoId) {
+        lbNoteInput.value = data.note ?? "";
+      }
+      if (lbNoteStatus) {
+        lbNoteStatus.hidden = false;
+        lbNoteStatus.textContent = data.note ? "Note saved" : "Note cleared";
+      }
+    } catch {
+      showFavoritesError("Network error saving note. Please try again.");
+    } finally {
+      if (lbNoteSaveBtn) lbNoteSaveBtn.disabled = false;
+    }
+  }
+
   // --- Event Listeners ---
+  selectModeToggle?.addEventListener("click", () => {
+    setSelectMode(!selectMode);
+  });
+
+  selectDoneBtn?.addEventListener("click", () => {
+    setSelectMode(false);
+  });
+
+  selectClearBtn?.addEventListener("click", () => {
+    selectedDownloadIds.clear();
+    syncSelectionBar();
+    renderGridAndCounts();
+  });
+
+  selectVisibleBtn?.addEventListener("click", () => {
+    for (const photo of getFilteredPhotos()) {
+      selectedDownloadIds.add(photo.id);
+    }
+    syncSelectionBar();
+    renderGridAndCounts();
+  });
+
+  downloadSelectedBtn?.addEventListener("click", () => {
+    if (selectedDownloadIds.size === 0) return;
+    openDownloadModal("selection");
+  });
+
+  lbNoteForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!lightboxPhotoId || !lbNoteInput) return;
+    void saveFavoriteNote(lightboxPhotoId, lbNoteInput.value);
+  });
   loadMoreBtn?.addEventListener("click", () => {
     void fetchPhotosPage({ replace: false });
   });
@@ -1341,7 +1637,12 @@ function initClientGallery(): void {
 
     const openBtn = target.closest<HTMLElement>("[data-open-lightbox]");
     if (openBtn?.dataset.openLightbox) {
-      openLightbox(openBtn.dataset.openLightbox);
+      if (selectMode) {
+        event.preventDefault();
+        toggleDownloadSelection(openBtn.dataset.openLightbox);
+      } else {
+        openLightbox(openBtn.dataset.openLightbox);
+      }
     }
   });
 

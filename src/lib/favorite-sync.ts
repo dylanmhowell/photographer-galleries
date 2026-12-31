@@ -10,6 +10,7 @@ export type FavoriteList = {
   id: string;
   name: string;
   photoIds: string[];
+  notes?: Record<string, string>;
 };
 
 export type FavoriteSaveRequest = {
@@ -61,6 +62,9 @@ function applyFavorite(list: FavoriteList, photoId: string, favorited: boolean) 
     list.photoIds.push(photoId);
   } else if (!favorited && present) {
     list.photoIds = list.photoIds.filter((id) => id !== photoId);
+    if (list.notes && photoId in list.notes) {
+      delete list.notes[photoId];
+    }
   }
 }
 
@@ -163,6 +167,7 @@ export function createFavoriteSync(options: FavoriteSyncOptions) {
         id: `${PROVISIONAL_PREFIX}${provisionalSeq}`,
         name: "Favorites",
         photoIds: [],
+        notes: {},
       };
     },
 
