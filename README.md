@@ -160,6 +160,23 @@ Production deployments use versioned SQL migrations in `drizzle/` (`npm run db:g
 
 Open `https://galleries.yourdomain.com/signup`, create your photographer account, and configure your logo, fonts, colors, and defaults in **Studio & Branding** (`/app/settings`). With `ALLOW_SIGNUP=false`, `/signup` locks automatically after the first studio is created.
 
+### Optional: Automatic Deploys with Cloudflare Workers Builds
+
+Instead of running `npm run deploy` / `npm run deploy:demo` manually after every merge to `main`, connect your GitHub repo in the Cloudflare dashboard (**Workers & Pages → `<worker>` → Settings → Builds**):
+
+| Setting | Studio Worker | Public Demo Worker |
+| --- | --- | --- |
+| **Production branch** | `main` | `main` |
+| **Build command** | `npm run build` | `npm run build:demo` |
+| **Deploy command** | `npm run deploy:prebuilt` | `npm run deploy:prebuilt` |
+| **Build variables** | `CF_WORKER_NAME`, `CF_R2_BUCKET`, `CF_SESSION_KV_ID`, optional `CF_DOMAIN`, `CF_CRON_SCHEDULE` | `CF_DEMO_WORKER_NAME`, `CF_DEMO_R2_BUCKET`, `CF_DEMO_SESSION_KV_ID`, optional `CF_DEMO_DOMAIN` |
+
+Notes for Workers Builds:
+- **Runtime secrets stay on the Worker:** Keep `DATABASE_URL`, `NEON_AUTH_*`, `GALLERY_SESSION_SECRET`, etc. in **Variables & Secrets** (pushed via `npm run secrets:push` / `npm run secrets:push:demo`), not in Build variables.
+- **Database migrations stay manual:** Do not put `DATABASE_URL_UNPOOLED` in Cloudflare. When a PR includes a new migration in `drizzle/`, run `npm run db:migrate` (or `npm run db:migrate:demo` for demo) yourself. For pre-migration databases created with `db:push`, use `npm run db:push` / `npm run db:push:demo`.
+- **Preview builds:** Leave non-production branch builds disabled (or configure a dedicated preview branch database) so feature PRs never touch your production Neon branch or R2 bucket.
+- **Existing Worker drift:** If a Worker was updated manually with `cf deploy`, Workers Builds will overwrite the active version on the next push to `main`.
+
 ---
 
 ## Optional Public Demo Deployment
