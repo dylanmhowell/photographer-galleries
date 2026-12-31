@@ -8,7 +8,9 @@ import {
   LOCAL_ONLY_KEYS,
 } from "../scripts/push-secrets.mjs";
 import {
+  classifyGalleryPhotosForDemoSeed,
   parseDemoSeedArgs,
+  resolveSeededBlogStoryMedia,
   validateDemoSeedConfig,
 } from "../scripts/seed-demo.mjs";
 import { crc32Hex } from "../src/lib/crc32";
@@ -115,6 +117,126 @@ test("seed-demo safety guards refuse missing --demo, protected branches, and pro
   assert.equal(validated.demoEmail, "demo@example.com");
   assert.equal(validated.r2Bucket, "photographer-galleries-demo");
   assert.equal(validated.appUrl, "https://demo.example.com");
+});
+
+test("seed-demo preserves existing real uploaded photos and avoids re-inserting synthetic placeholders", () => {
+  const weddingSpecPhotos = DEMO_GALLERIES_SPEC[0]!.photos;
+
+  // Empty gallery -> seed synthetic placeholders
+  const empty = classifyGalleryPhotosForDemoSeed([], weddingSpecPhotos);
+  assert.equal(empty.hasRealPhotos, false);
+  assert.equal(empty.shouldSeedSyntheticPhotos, true);
+  assert.equal(empty.realPhotos.length, 0);
+
+  // Gallery containing only synthetic CL_* photos -> still synthetic
+  const syntheticOnly = classifyGalleryPhotosForDemoSeed(
+    [
+      { id: "p1", filename: "CL_0101_Payette_Lake_Hero.jpg" },
+      { id: "p2", filename: "cl_0108_morning_light_cabin.jpg" },
+    ],
+    weddingSpecPhotos,
+  );
+  assert.equal(syntheticOnly.hasRealPhotos, false);
+  assert.equal(syntheticOnly.shouldSeedSyntheticPhotos, true);
+  assert.equal(syntheticOnly.syntheticPhotos.length, 2);
+
+  // Gallery where real photos replaced synthetic ones -> preserve real photos
+  const realOnly = classifyGalleryPhotosForDemoSeed(
+    [
+      { id: "r1", filename: "megan-french-elopement-1.jpg" },
+      { id: "r2", filename: "megan-french-elopement-3.jpg" },
+    ],
+    weddingSpecPhotos,
+  );
+  assert.equal(realOnly.hasRealPhotos, true);
+  assert.equal(realOnly.shouldSeedSyntheticPhotos, false);
+  assert.deepEqual(
+    realOnly.realPhotos.map((p) => p.id),
+    ["r1", "r2"],
+  );
+
+  // Mixed gallery (real + leftover synthetic) -> still preserves real photos
+  const mixed = classifyGalleryPhotosForDemoSeed(
+    [
+      { id: "p1", filename: "CL_0101_Payette_Lake_Hero.jpg" },
+      { id: "r1", filename: "sneak-peek-52.jpg" },
+    ],
+    weddingSpecPhotos,
+  );
+  assert.equal(mixed.hasRealPhotos, true);
+  assert.equal(mixed.shouldSeedSyntheticPhotos, false);
+  assert.deepEqual(
+    mixed.realPhotos.map((p) => p.id),
+    ["r1"],
+  );
+});
+
+test("seed-demo preserves existing blog story media when gallery has real photos and populates new stories from real photos", () => {
+  const syntheticBlocks = [
+    { id: "h1", type: "heading", level: 2, text: "Heading" },
+    { id: "r1", type: "row", layout: "2-up", photoIds: ["syn1", "syn2"] },
+    { id: "r2", type: "row", layout: "1-up", photoIds: ["syn3"] },
+  ];
+  const existingRealBlocks = [
+    { id: "h1", type: "heading", level: 2, text: "Heading" },
+    { id: "r1", type: "row", layout: "2-up", photoIds: ["realA", "realB"] },
+  ];
+
+  // Existing story on a gallery with real photos: preserve cover + blocks untouched
+  const preserved = resolveSeededBlogStoryMedia({
+    existingStory: { coverPhotoId: "realCover", blocks: existingRealBlocks },
+    galleryHasRealPhotos: true,
+    realPhotos: [{ id: "real1" }, { id: "real2" }, { id: "real3" }],
+    syntheticCoverPhotoId: null,
+    syntheticBlocks,
+  });
+  assert.equal(preserved.preserved, true);
+  assert.equal(preserved.coverPhotoId, "realCover");
+  assert.deepEqual(preserved.blocks, existingRealBlocks);
+
+  // Brand-new story on a gallery that already has real photos (even when synthetic photoIds are empty):
+  // populate row slots by layout from real photos
+  const createdFromReal = resolveSeededBlogStoryMedia({
+    existingStory: null,
+    galleryHasRealPhotos: true,
+    realPhotos: [
+      { id: "real1" },
+      { id: "real2" },
+      { id: "real3" },
+      { id: "real4" },
+      { id: "real5" },
+    ],
+    syntheticCoverPhotoId: null,
+    syntheticBlocks: [
+      { id: "h1", type: "heading", level: 2, text: "Heading" },
+      { id: "r1", type: "row", layout: "2-up", photoIds: [] },
+      { id: "r2", type: "row", layout: "1-left-2-right", photoIds: [] },
+    ],
+  });
+  assert.equal(createdFromReal.preserved, false);
+  assert.equal(createdFromReal.coverPhotoId, "real1");
+  assert.deepEqual(createdFromReal.blocks, [
+    { id: "h1", type: "heading", level: 2, text: "Heading" },
+    { id: "r1", type: "row", layout: "2-up", photoIds: ["real1", "real2"] },
+    {
+      id: "r2",
+      type: "row",
+      layout: "1-left-2-right",
+      photoIds: ["real3", "real4", "real5"],
+    },
+  ]);
+
+  // Synthetic gallery: use synthetic cover + blocks
+  const syntheticStory = resolveSeededBlogStoryMedia({
+    existingStory: { coverPhotoId: "old", blocks: [] },
+    galleryHasRealPhotos: false,
+    realPhotos: [],
+    syntheticCoverPhotoId: "synCover",
+    syntheticBlocks,
+  });
+  assert.equal(syntheticStory.preserved, false);
+  assert.equal(syntheticStory.coverPhotoId, "synCover");
+  assert.deepEqual(syntheticStory.blocks, syntheticBlocks);
 });
 
 test("demo galleries cover all 3 privacy modes and generate valid JPEG/WebP assets with CRC-32s", () => {
