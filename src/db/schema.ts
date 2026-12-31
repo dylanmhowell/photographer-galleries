@@ -103,10 +103,14 @@ export const studios = pgTable(
     archiveRenewalPriceCents: integer("archive_renewal_price_cents"),
     /** Optional photographer-crm inbound webhook URL (POST /api/webhooks/gallery) */
     crmWebhookUrl: text("crm_webhook_url"),
+    /** Optional photographer-crm activity webhook URL (visitor access, favorites, downloads) */
+    crmActivityWebhookUrl: text("crm_activity_webhook_url"),
     /** AES-256-GCM encrypted Bearer secret for photographer-crm webhook */
     crmWebhookSecretEnc: text("crm_webhook_secret_enc"),
     /** Optional default HTTPS base URL for decoupled blog exports (e.g. website R2/CDN bucket) */
     blogMediaBaseUrl: text("blog_media_base_url"),
+    /** Optional HTTPS deploy hook URL triggered when a blog story is published, updated, or deleted */
+    blogDeployHookUrl: text("blog_deploy_hook_url"),
     /** Customizable singular label for photo groups inside galleries (defaults to "Folder") */
     gallerySectionLabel: text("gallery_section_label"),
     createdAt: timestamp("created_at", { withTimezone: true })

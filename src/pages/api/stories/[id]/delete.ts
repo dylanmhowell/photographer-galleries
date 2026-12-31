@@ -1,6 +1,10 @@
 import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { blogStories } from "../../../../db/schema";
+import {
+  resolveBlogDeployHookUrl,
+  triggerBlogDeployHook,
+} from "../../../../lib/deploy-hook";
 import { isDemoUserEmail } from "../../../../lib/env";
 import { requirePhotographer } from "../../../../lib/request";
 
@@ -44,7 +48,7 @@ const handleDelete: APIRoute = async (context) => {
       eq(blogStories.id, storyId),
       eq(blogStories.studioId, studio.id),
     ),
-    columns: { id: true },
+    columns: { id: true, slug: true, title: true, published: true },
   });
   if (!existing) {
     return jsonMode
@@ -56,6 +60,21 @@ const handleDelete: APIRoute = async (context) => {
   }
 
   await db.delete(blogStories).where(eq(blogStories.id, existing.id));
+
+  if (existing.published) {
+    const deployHookUrl = resolveBlogDeployHookUrl(studio, env);
+    if (deployHookUrl) {
+      const hookResult = await triggerBlogDeployHook({
+        url: deployHookUrl,
+        event: "story.deleted",
+        storySlug: existing.slug,
+        storyTitle: existing.title,
+      });
+      if (!hookResult.ok) {
+        console.error("Blog deploy hook failed after story delete:", hookResult.error);
+      }
+    }
+  }
 
   if (jsonMode) {
     return new Response(JSON.stringify({ ok: true }), {

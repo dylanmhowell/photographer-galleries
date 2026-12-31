@@ -330,6 +330,20 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
         </div>
 
         <div class="field">
+          <label for="crmActivityWebhookUrl">CRM activity webhook URL (optional)</label>
+          <input
+            id="crmActivityWebhookUrl"
+            name="crmActivityWebhookUrl"
+            type="url"
+            value={studio.crmActivityWebhookUrl ?? ""}
+            placeholder="https://crm.yourdomain.com/api/webhooks/gallery-activity"
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Sends visitor sign-ins, Favorites/note updates, and ZIP downloads back to your CRM using the same Bearer secret below.
+          </p>
+        </div>
+
+        <div class="field">
           <label for="crmWebhookSecret">
             CRM webhook Bearer secret
             {studio.crmWebhookSecretEnc ? " (saved — enter new value to rotate)" : ""}
@@ -372,6 +386,20 @@ const notice = resolveNotice(Astro.url.searchParams.get("notice"));
           />
           <p class="text-xs text-[var(--color-ink-muted)]">
             Appends <code>/&lt;story-slug&gt;/&lt;filename&gt;.jpg</code> automatically, or include <code>&#123;slug&#125;</code> anywhere in the path (e.g. <code>https://media.yourdomain.com/posts/&#123;slug&#125;/images</code>).
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="blogDeployHookUrl">Website rebuild deploy hook URL (optional, public HTTPS)</label>
+          <input
+            id="blogDeployHookUrl"
+            name="blogDeployHookUrl"
+            type="url"
+            value={studio.blogDeployHookUrl ?? ""}
+            placeholder="https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/..."
+          />
+          <p class="text-xs text-[var(--color-ink-muted)]">
+            Automatically POSTed whenever a published blog story is published, edited, unpublished, or deleted—and available as a manual rebuild button on Blog Stories.
           </p>
         </div>
       </section>

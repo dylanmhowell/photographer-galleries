@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { dispatchCrmActivityWebhook } from "../../../../lib/crm-webhook";
 import {
   CLIENT_PREAUTH_TTL_SECONDS,
   clientPreAuthCookieName,
@@ -125,6 +126,19 @@ export const GET: APIRoute = async (context) => {
     env.GALLERY_SESSION_SECRET,
   );
   setGallerySessionCookie(context.cookies, gallery.id, sessionToken, isHttps);
+
+  await dispatchCrmActivityWebhook({
+    studio: gallery.studio,
+    env,
+    event: "gallery.visitor_accessed",
+    gallery,
+    visitor: {
+      id: visitor.id,
+      email: visitor.email,
+      name: visitor.name,
+      role: "client",
+    },
+  });
 
   return new Response(null, {
     status: 302,

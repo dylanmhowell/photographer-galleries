@@ -1,4 +1,7 @@
 import type { APIRoute } from "astro";
+import { eq } from "drizzle-orm";
+import { studios } from "../../../../../db/schema";
+import { dispatchCrmActivityWebhook } from "../../../../../lib/crm-webhook";
 import {
   parseSelectedPhotoIds,
   recordVisitorDownload,
@@ -121,6 +124,29 @@ async function handleDownload(
 
   if (plan.viewer.session?.vid) {
     await recordVisitorDownload(db, plan.gallery.id, plan.viewer.session.vid);
+  }
+
+  const galleryStudio = await db.query.studios.findFirst({
+    where: eq(studios.id, plan.gallery.studioId),
+    columns: { crmActivityWebhookUrl: true, crmWebhookSecretEnc: true },
+  });
+  if (galleryStudio) {
+    await dispatchCrmActivityWebhook({
+      studio: galleryStudio,
+      env,
+      event: "gallery.downloaded",
+      gallery: plan.gallery,
+      visitor: {
+        id: plan.viewer.session?.vid,
+        email: plan.viewer.session?.email ?? plan.viewer.adminEmail ?? undefined,
+        role: plan.viewer.effectiveRole ?? "guest",
+      },
+      download: {
+        scope: plan.scope,
+        size: plan.size,
+        photoCount: selectedPart.photoCount,
+      },
+    });
   }
 
   const filename = buildDownloadArchiveFilename({
