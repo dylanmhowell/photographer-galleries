@@ -23,6 +23,10 @@ import {
   slicePage,
 } from "../../../lib/grid-pagination";
 import {
+  formatFavoriteNotesText,
+  formatLightroomAndNotesText,
+} from "../../../lib/favorite-notes";
+import {
   formatLightroomFilenames,
   isSyntheticVisitorEmail,
 } from "../../../lib/gallery-access";
@@ -84,6 +88,7 @@ const rawFavoriteItems =
           listId: favoriteItems.listId,
           photoId: favoriteItems.photoId,
           filename: photos.filename,
+          note: favoriteItems.note,
         })
         .from(favoriteItems)
         .innerJoin(photos, eq(favoriteItems.photoId, photos.id))
@@ -99,11 +104,15 @@ const rawFavoriteItems =
 const visitorById = new Map(visitors.map((v) => [v.id, v]));
 const favItemsByList = new Map<
   string,
-  Array<{ photoId: string; filename: string }>
+  Array<{ photoId: string; filename: string; note: string | null }>
 >();
 for (const item of rawFavoriteItems) {
   const arr = favItemsByList.get(item.listId) ?? [];
-  arr.push({ photoId: item.photoId, filename: item.filename });
+  arr.push({
+    photoId: item.photoId,
+    filename: item.filename,
+    note: item.note ?? null,
+  });
   favItemsByList.set(item.listId, arr);
 }
 
@@ -111,13 +120,19 @@ const favoriteListSummaries = rawFavoriteLists.map((list) => {
   const items = favItemsByList.get(list.id) ?? [];
   const visitor = visitorById.get(list.visitorId) ?? null;
   const lightroomText = formatLightroomFilenames(items.map((i) => i.filename));
+  const notedItems = items.filter((i) => Boolean(i.note && i.note.trim()));
+  const notesText = formatFavoriteNotesText(items);
+  const lightroomAndNotesText = formatLightroomAndNotesText(items);
   return {
     id: list.id,
     name: list.name,
     updatedAt: list.updatedAt,
     visitor,
     items,
+    notedItems,
     lightroomText,
+    notesText,
+    lightroomAndNotesText,
   };
 });
 
@@ -827,7 +842,16 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
             </form>
           )}
 
-          <span class="hidden lg:inline">Click photos to select · Shift+click for a range</span>
+          <span class="hidden lg:inline">
+            Click photos to select · Shift+click for a range{activeSort === "default" && !isDemo ? " · Drag cards to reorder" : ""}
+          </span>
+          <span
+            data-photo-reorder-status
+            hidden
+            role="status"
+            aria-live="polite"
+            class="text-xs font-semibold text-teal-800"
+          ></span>
           <button
             type="button"
             data-bulk-select-all
@@ -1173,6 +1197,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                 data-photo-id={photo.id}
                 data-orientation={orientation}
                 data-is-cover={isCover ? "1" : "0"}
+                draggable={activeSort === "default" && !isDemo ? "true" : undefined}
                 hidden={hiddenByOrientation}
                 class:list={[
                   "overflow-hidden rounded-xl border bg-white transition",
@@ -1411,15 +1436,28 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      class="btn btn-secondary py-1.5 text-xs"
-                      data-copy-text={list.lightroomText}
-                      disabled={list.items.length === 0}
-                    >
-                      <Icon name="copy" class="size-3.5" />
-                      Copy filenames for Lightroom
-                    </button>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        class="btn btn-secondary py-1.5 text-xs"
+                        data-copy-text={list.lightroomText}
+                        disabled={list.items.length === 0}
+                      >
+                        <Icon name="copy" class="size-3.5" />
+                        Copy filenames for Lightroom
+                      </button>
+                      {list.notedItems.length > 0 && (
+                        <button
+                          type="button"
+                          class="btn btn-secondary py-1.5 text-xs"
+                          data-copy-text={list.lightroomAndNotesText}
+                          title="Copy Lightroom filename filter plus client notes"
+                        >
+                          <Icon name="copy" class="size-3.5" />
+                          Copy + notes ({list.notedItems.length})
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {list.items.length > 0 && (
@@ -1429,7 +1467,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                           <img
                             src={`/media/${gallery.id}/${item.photoId}/thumb`}
                             alt={item.filename}
-                            title={item.filename}
+                            title={item.note ? `${item.filename} — ${item.note}` : item.filename}
                             class="size-12 rounded-md border border-[var(--color-line)] object-cover"
                             loading="lazy"
                           />
@@ -1443,6 +1481,26 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                       <p class="mt-2 truncate font-mono text-[11px] text-[var(--color-ink-muted)]" title={list.lightroomText}>
                         {list.lightroomText}
                       </p>
+                      {list.notedItems.length > 0 && (
+                        <div class="mt-2.5 grid gap-1.5 border-t border-[var(--color-line)]/70 pt-2.5">
+                          <p class="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                            Client notes ({list.notedItems.length})
+                          </p>
+                          <ul class="grid gap-1 text-xs">
+                            {list.notedItems.map((item) => (
+                              <li class="flex items-start gap-2 rounded-lg bg-stone-50 px-2.5 py-1.5">
+                                <span class="shrink-0 font-mono text-[11px] font-semibold text-[var(--color-ink)]">
+                                  {item.filename}
+                                </span>
+                                <span class="text-[var(--color-ink-muted)]">—</span>
+                                <span class="min-w-0 break-words text-[var(--color-ink)]">
+                                  {item.note}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </>
                   )}
                 </article>

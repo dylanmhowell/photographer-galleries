@@ -86,6 +86,7 @@ async function serializeVisitorLists(
     .select({
       listId: favoriteItems.listId,
       photoId: favoriteItems.photoId,
+      note: favoriteItems.note,
       hiddenByPhotographer: photos.hiddenByPhotographer,
       hiddenByClient: photos.hiddenByClient,
     })
@@ -95,17 +96,24 @@ async function serializeVisitorLists(
     .orderBy(asc(favoriteItems.createdAt));
 
   const itemsByList = new Map<string, string[]>();
+  const notesByList = new Map<string, Record<string, string>>();
   for (const item of items) {
     if (!canRoleViewPhoto(item, role)) continue;
     const arr = itemsByList.get(item.listId) ?? [];
     arr.push(item.photoId);
     itemsByList.set(item.listId, arr);
+    if (item.note && item.note.trim()) {
+      const notes = notesByList.get(item.listId) ?? {};
+      notes[item.photoId] = item.note.trim();
+      notesByList.set(item.listId, notes);
+    }
   }
 
   return lists.map((list) => ({
     id: list.id,
     name: list.name,
     photoIds: itemsByList.get(list.id) ?? [],
+    notes: notesByList.get(list.id) ?? {},
   }));
 }
 
@@ -220,6 +228,7 @@ export const POST: APIRoute = async (context) => {
           id: created!.id,
           name: created!.name,
           photoIds: [],
+          notes: {},
         },
       },
       { status: 201 },

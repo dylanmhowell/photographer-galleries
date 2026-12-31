@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import {
+  parseSelectedPhotoIds,
   recordVisitorDownload,
   resolveGalleryDownloadPlan,
 } from "../../../../../lib/gallery-download";
@@ -10,12 +11,16 @@ import {
   createStoreZipStream,
 } from "../../../../../lib/zip";
 
-/**
- * Zero-CPU streaming Store-mode ZIP download route.
- * Supports full gallery, single scene (`sceneId`), or visitor Favorites list (`listId`),
- * in `web` or `full` resolution, with automatic multi-part splitting (`part=1&parts=N`).
- */
-export const GET: APIRoute = async (context) => {
+async function handleDownload(
+  context: Parameters<APIRoute>[0],
+  params: {
+    sizeParam: string | null;
+    sceneId: string | null;
+    listId: string | null;
+    photoIds: string[];
+    partParam: string | null;
+  },
+): Promise<Response> {
   const slug = context.params.slug?.trim();
   if (!slug) {
     return new Response("Not found", {
@@ -52,19 +57,15 @@ export const GET: APIRoute = async (context) => {
     );
   }
 
-  const sizeParam = context.url.searchParams.get("size");
-  const sceneId = context.url.searchParams.get("sceneId");
-  const listId = context.url.searchParams.get("listId");
-  const partParam = context.url.searchParams.get("part");
-
   const plan = await resolveGalleryDownloadPlan({
     context,
     db,
     sessionSecret: env.GALLERY_SESSION_SECRET,
     slug,
-    sizeParam,
-    sceneId,
-    listId,
+    sizeParam: params.sizeParam,
+    sceneId: params.sceneId,
+    listId: params.listId,
+    photoIds: params.photoIds,
     enforcePin: true,
   });
 
@@ -83,14 +84,14 @@ export const GET: APIRoute = async (context) => {
   }
 
   let requestedPart = 1;
-  if (partParam !== null && partParam.trim() !== "") {
-    if (!/^\d+$/.test(partParam.trim())) {
+  if (params.partParam !== null && params.partParam.trim() !== "") {
+    if (!/^\d+$/.test(params.partParam.trim())) {
       return Response.json(
         { error: "invalid_part" },
         { status: 400, headers: { "Cache-Control": "private, no-store" } },
       );
     }
-    requestedPart = Number.parseInt(partParam.trim(), 10);
+    requestedPart = Number.parseInt(params.partParam.trim(), 10);
   }
 
   const selectedPart = plan.parts[requestedPart - 1];
@@ -118,7 +119,6 @@ export const GET: APIRoute = async (context) => {
     );
   }
 
-  // Track visitor download activity (only once auth, permissions, and ZIP layout are validated).
   if (plan.viewer.session?.vid) {
     await recordVisitorDownload(db, plan.gallery.id, plan.viewer.session.vid);
   }
@@ -142,4 +142,61 @@ export const GET: APIRoute = async (context) => {
   );
 
   return new Response(zipStream.stream, { status: 200, headers });
+}
+
+/**
+ * Zero-CPU streaming Store-mode ZIP download route.
+ * Supports full gallery, single folder (`sceneId`), visitor Favorites list (`listId`),
+ * or hand-picked photo selection (`photoIds`), via GET or POST (for large selections).
+ */
+export const GET: APIRoute = async (context) => {
+  const sp = context.url.searchParams;
+  return handleDownload(context, {
+    sizeParam: sp.get("size"),
+    sceneId: sp.get("sceneId"),
+    listId: sp.get("listId"),
+    photoIds: parseSelectedPhotoIds(sp.getAll("photoIds")),
+    partParam: sp.get("part"),
+  });
+};
+
+export const POST: APIRoute = async (context) => {
+  const contentType = context.request.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    const body = ((await context.request.json().catch(() => null)) ?? {}) as {
+      size?: unknown;
+      sceneId?: unknown;
+      listId?: unknown;
+      photoIds?: unknown;
+      part?: unknown;
+    };
+    const photoIds = Array.isArray(body.photoIds)
+      ? parseSelectedPhotoIds(body.photoIds.map((v) => String(v ?? "")))
+      : typeof body.photoIds === "string"
+        ? parseSelectedPhotoIds(body.photoIds)
+        : [];
+    return handleDownload(context, {
+      sizeParam: typeof body.size === "string" ? body.size : null,
+      sceneId: typeof body.sceneId === "string" ? body.sceneId : null,
+      listId: typeof body.listId === "string" ? body.listId : null,
+      photoIds,
+      partParam:
+        body.part !== undefined && body.part !== null ? String(body.part) : null,
+    });
+  }
+
+  const form = await context.request.formData().catch(() => null);
+  if (!form) {
+    return Response.json(
+      { error: "invalid_request" },
+      { status: 400, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
+  return handleDownload(context, {
+    sizeParam: form.get("size") ? String(form.get("size")) : null,
+    sceneId: form.get("sceneId") ? String(form.get("sceneId")) : null,
+    listId: form.get("listId") ? String(form.get("listId")) : null,
+    photoIds: parseSelectedPhotoIds(form.getAll("photoIds").map((v) => String(v))),
+    partParam: form.get("part") ? String(form.get("part")) : null,
+  });
 };

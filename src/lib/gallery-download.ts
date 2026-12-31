@@ -29,7 +29,32 @@ import {
 } from "./zip";
 
 export type DownloadSize = "web" | "full";
-export type DownloadScopeType = "gallery" | "scene" | "favorites";
+export type DownloadScopeType = "gallery" | "scene" | "favorites" | "selection";
+
+export const MAX_SELECTED_DOWNLOAD_PHOTOS = 500;
+
+/**
+ * Parse and deduplicate explicit photo IDs for a hand-picked selection ZIP download.
+ * Accepts a comma-separated string, an array of strings, or null/undefined.
+ */
+export function parseSelectedPhotoIds(
+  raw: string | readonly string[] | null | undefined,
+): string[] {
+  if (!raw) return [];
+  const parts = Array.isArray(raw) ? raw : [raw];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of parts) {
+    for (const token of String(part).split(",")) {
+      const id = token.trim();
+      if (!id || id.length > 64 || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= MAX_SELECTED_DOWNLOAD_PHOTOS) return out;
+    }
+  }
+  return out;
+}
 
 export type GalleryZipEntry = ZipSourceEntry & {
   photoId: string;
@@ -124,6 +149,7 @@ export async function resolveGalleryDownloadPlan(opts: {
   sizeParam: string | null;
   sceneId: string | null;
   listId: string | null;
+  photoIds?: readonly string[] | null;
   enforcePin: boolean;
   maxPartBytes?: number;
 }): Promise<ResolvedDownloadPlan> {
@@ -175,6 +201,7 @@ export async function resolveGalleryDownloadPlan(opts: {
 
   const sceneId = opts.sceneId?.trim() || null;
   const listId = opts.listId?.trim() || null;
+  const selectedPhotoIds = parseSelectedPhotoIds(opts.photoIds);
 
   let scope: DownloadScopeType = "gallery";
   let scopeLabel = gallery.title;
@@ -190,7 +217,22 @@ export async function resolveGalleryDownloadPlan(opts: {
 
   let candidatePhotos: Array<typeof photos.$inferSelect>;
 
-  if (listId) {
+  if (selectedPhotoIds.length > 0) {
+    scope = "selection";
+    scopeLabel = "Selected photos";
+    scopeSlug = "selected";
+
+    candidatePhotos = await db
+      .select()
+      .from(photos)
+      .where(
+        and(
+          eq(photos.galleryId, gallery.id),
+          inArray(photos.id, selectedPhotoIds),
+        ),
+      )
+      .orderBy(asc(photos.sortOrder), asc(photos.createdAt));
+  } else if (listId) {
     const list = await db.query.favoriteLists.findFirst({
       where: and(
         eq(favoriteLists.id, listId),
@@ -316,7 +358,11 @@ export function serializeDownloadManifest(
   plan: Extract<ResolvedDownloadPlan, { ok: true }>,
   baseDownloadPath: string,
   extraQuery: Record<string, string | null | undefined>,
+  selectedPhotoIds?: readonly string[],
 ) {
+  const selectionIds = selectedPhotoIds && selectedPhotoIds.length > 0
+    ? [...selectedPhotoIds]
+    : undefined;
   return {
     ok: true,
     size: plan.size,
@@ -332,6 +378,9 @@ export function serializeDownloadManifest(
       params.set("size", plan.size);
       if (extraQuery.sceneId) params.set("sceneId", extraQuery.sceneId);
       if (extraQuery.listId) params.set("listId", extraQuery.listId);
+      if (selectionIds && selectionIds.length <= 40) {
+        params.set("photoIds", selectionIds.join(","));
+      }
       if (part.totalParts > 1) {
         params.set("part", String(part.partNumber));
         params.set("parts", String(part.totalParts));
@@ -350,6 +399,7 @@ export function serializeDownloadManifest(
           totalParts: part.totalParts,
         }),
         url: `${baseDownloadPath}?${params.toString()}`,
+        usePost: Boolean(selectionIds && selectionIds.length > 0),
       };
     }),
   };

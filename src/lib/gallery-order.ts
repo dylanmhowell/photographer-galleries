@@ -167,3 +167,50 @@ export function moveSceneId(
   next.splice(targetIdx, 0, moved!);
   return next;
 }
+
+/**
+ * Reorder a subset of photos (e.g. inside one folder, or the visible page) while preserving
+ * the exact slots of all photos outside the subset.
+ *
+ * - Unknown or duplicate IDs in `requestedOrderedIds` are ignored.
+ * - Any subset members not listed in `requestedOrderedIds` (e.g. on later pages) remain
+ *   immediately after the explicitly ordered subset members in their prior order.
+ */
+export function computeReorderedPhotoIds(
+  allOrderedIds: readonly string[],
+  requestedOrderedIds: readonly string[],
+  subsetMemberIds?: ReadonlySet<string>,
+): string[] {
+  const allSet = new Set(allOrderedIds);
+  const memberSet = subsetMemberIds ?? allSet;
+
+  const subsetOriginal: string[] = [];
+  for (const id of allOrderedIds) {
+    if (memberSet.has(id)) subsetOriginal.push(id);
+  }
+  if (subsetOriginal.length <= 1) {
+    return allOrderedIds.slice();
+  }
+
+  const subsetOriginalSet = new Set(subsetOriginal);
+  const seen = new Set<string>();
+  const subsetNext: string[] = [];
+
+  for (const raw of requestedOrderedIds) {
+    const id = raw.trim();
+    if (!id || !subsetOriginalSet.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    subsetNext.push(id);
+  }
+  for (const id of subsetOriginal) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      subsetNext.push(id);
+    }
+  }
+
+  let subsetCursor = 0;
+  return allOrderedIds.map((id) =>
+    subsetOriginalSet.has(id) ? subsetNext[subsetCursor++]! : id,
+  );
+}
