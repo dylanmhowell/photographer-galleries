@@ -5,12 +5,13 @@ import { normalizeEmail } from "../../../../lib/gallery-access";
 import { recoverClientAccessUrl } from "../../../../lib/client-link";
 import { sendGalleryDeliveryEmail } from "../../../../lib/email";
 import { isDemoUserEmail } from "../../../../lib/env";
+import { invalidateGalleryMediaCache } from "../../../../lib/media-cache";
 import { requirePhotographer } from "../../../../lib/request";
 import { resolveStudioName } from "../../../../lib/studio";
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
-  const { user, studio, db, env } = await requirePhotographer(context);
+  const { user, studio, db, env, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return context.redirect("/login");
   }
@@ -82,6 +83,8 @@ export const POST: APIRoute = async (context) => {
       updatedAt: now,
     })
     .where(eq(galleries.id, gallery.id));
+
+  await invalidateGalleryMediaCache(gallery.id, kv);
 
   return context.redirect(`/app/galleries/${galleryId}?notice=gallery_emailed`);
 };

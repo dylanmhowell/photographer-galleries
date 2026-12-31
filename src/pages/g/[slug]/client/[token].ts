@@ -11,7 +11,10 @@ import {
   upsertGalleryVisitor,
   verifyClientAccessToken,
 } from "../../../../lib/gallery-access";
-import { createGallerySessionToken } from "../../../../lib/gallery-session";
+import {
+  computeGalleryCredentialVersions,
+  createGallerySessionToken,
+} from "../../../../lib/gallery-session";
 import { getAppContext } from "../../../../lib/request";
 import { checkEdgeRateLimit, getClientIp } from "../../../../lib/security";
 
@@ -115,6 +118,10 @@ export const GET: APIRoute = async (context) => {
     role: "client",
   });
 
+  const versions = await computeGalleryCredentialVersions(
+    gallery,
+    env.GALLERY_SESSION_SECRET,
+  );
   const sessionToken = await createGallerySessionToken(
     {
       gid: gallery.id,
@@ -122,6 +129,9 @@ export const GET: APIRoute = async (context) => {
       vid: visitor.id,
       email: visitor.email,
       pinVerified: true,
+      cv: versions.clientVersion,
+      ...(versions.passwordVersion ? { pv: versions.passwordVersion } : {}),
+      ...(versions.pinVersion ? { dv: versions.pinVersion } : {}),
     },
     env.GALLERY_SESSION_SECRET,
   );

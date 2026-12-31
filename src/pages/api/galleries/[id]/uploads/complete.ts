@@ -1,17 +1,20 @@
 import type { APIRoute } from "astro";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { galleries, photos } from "../../../../../db/schema";
+import { galleries, photos, scenes } from "../../../../../db/schema";
 import { isDemoUserEmail } from "../../../../../lib/env";
 import { invalidateGalleryMediaCache } from "../../../../../lib/media-cache";
-import { normalizeOriginalImageContentType } from "../../../../../lib/r2";
+import {
+  buildPhotoKeyPrefix,
+  normalizeOriginalImageContentType,
+} from "../../../../../lib/r2";
 import { requirePhotographer } from "../../../../../lib/request";
 
 const completeSchema = z.object({
   photos: z
     .array(
       z.object({
-        photoId: z.string().min(1).max(64),
+        photoId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
         sceneId: z.string().min(1).max(64).nullable().optional(),
         filename: z.string().trim().min(1).max(255),
         mimeType: z.string().trim().max(80).nullable().optional(),
@@ -65,11 +68,37 @@ export const POST: APIRoute = async (context) => {
     );
   }
 
-  const expectedPrefix = `studios/${studio.id}/galleries/${gallery.id}/`;
+  const requestedSceneIds = new Set<string>();
   for (const item of parsed.data.photos) {
-    if (!item.r2KeyPrefix.startsWith(expectedPrefix)) {
+    const expectedKeyPrefix = buildPhotoKeyPrefix(
+      studio.id,
+      gallery.id,
+      item.photoId,
+    );
+    if (item.r2KeyPrefix !== expectedKeyPrefix) {
       return Response.json(
         { ok: false, error: "Invalid R2 key prefix" },
+        { status: 400 },
+      );
+    }
+    if (item.sceneId) {
+      requestedSceneIds.add(item.sceneId);
+    }
+  }
+
+  if (requestedSceneIds.size > 0) {
+    const validScenes = await db
+      .select({ id: scenes.id })
+      .from(scenes)
+      .where(
+        and(
+          eq(scenes.galleryId, gallery.id),
+          inArray(scenes.id, [...requestedSceneIds]),
+        ),
+      );
+    if (validScenes.length !== requestedSceneIds.size) {
+      return Response.json(
+        { ok: false, error: "Invalid scene id for gallery" },
         { status: 400 },
       );
     }

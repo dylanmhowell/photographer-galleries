@@ -15,6 +15,9 @@ export type CachedGalleryMediaPolicy = {
   allowWebDownload: boolean;
   allowFullResDownload: boolean;
   hasDownloadPin: boolean;
+  clientVersion?: string;
+  passwordVersion?: string | null;
+  pinVersion?: string | null;
 };
 
 export type CachedPhotoMediaMeta = {
@@ -71,7 +74,7 @@ function evict<T>(
 }
 
 export function mediaGalleryCacheKey(galleryId: string): string {
-  return `media:gal:v1:${galleryId}`;
+  return `media:gal:v2:${galleryId}`;
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -204,6 +207,14 @@ export async function getCachedAdminStudioId(
 
   adminInFlight.set(cookieHash, promise);
   return promise;
+}
+
+/**
+ * Evict a signed-out admin cookie hash from the in-isolate media cache immediately.
+ */
+export function invalidateAdminStudioCache(cookieHash: string): void {
+  adminCache.delete(cookieHash);
+  adminInFlight.delete(cookieHash);
 }
 
 /**

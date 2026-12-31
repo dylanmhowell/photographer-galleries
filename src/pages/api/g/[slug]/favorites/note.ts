@@ -12,6 +12,7 @@ import {
   canRoleViewPhoto,
   fallbackClientVisitorEmail,
   findGalleryBySlug,
+  isVisitorAccessibleToRole,
   normalizeEmail,
   resolveGalleryViewer,
   upsertGalleryVisitor,
@@ -83,14 +84,18 @@ export const POST: APIRoute = async (context) => {
             eq(galleryVisitors.id, sessionVisitorId),
             eq(galleryVisitors.galleryId, gallery.id),
           ),
-          columns: { id: true },
+          columns: { id: true, role: true },
         })
       : undefined,
     findPhoto(),
     sessionVisitorId ? findList(sessionVisitorId) : undefined,
   ]);
 
-  let visitorId: string | null = existingVisitor?.id ?? null;
+  let visitorId: string | null =
+    existingVisitor &&
+    isVisitorAccessibleToRole(existingVisitor.role, viewer.effectiveRole)
+      ? existingVisitor.id
+      : null;
   let targetList = visitorId ? sessionList : undefined;
 
   if (!visitorId && viewer.isAdmin) {

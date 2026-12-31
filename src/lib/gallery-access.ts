@@ -4,7 +4,9 @@ import type { Db } from "../db";
 import { galleries, galleryVisitors, type Gallery, type Photo } from "../db/schema";
 import {
   canAccessGalleryMedia,
+  computeGalleryCredentialVersions,
   gallerySessionCookieName,
+  validateGallerySessionForPolicy,
   verifyGallerySessionToken,
   type GallerySessionPayload,
   type GallerySessionRole,
@@ -272,8 +274,29 @@ export function isSyntheticVisitorEmail(email: string): boolean {
 }
 
 /**
+ * Returns true if an email address is reserved for the gallery's primary client
+ * (either matching `galleries.clientEmail` or an existing `role = "client"` visitor row).
+ * Unauthenticated / guest callers must not bind to the primary client's visitor record.
+ */
+export function isEmailReservedForClient(opts: {
+  submittedEmail: string;
+  galleryClientEmail?: string | null;
+  existingVisitorRole?: GallerySessionRole | null;
+}): boolean {
+  if (opts.existingVisitorRole === "client") return true;
+  const normalizedSubmitted = normalizeEmail(opts.submittedEmail);
+  const normalizedClient = normalizeEmail(opts.galleryClientEmail);
+  return Boolean(
+    normalizedSubmitted &&
+      normalizedClient &&
+      normalizedSubmitted === normalizedClient,
+  );
+}
+
+/**
  * Insert or update a `gallery_visitors` row for a Client or Guest.
  * Upgrades `guest` -> `client` when a client authenticates, and never downgrades `client` -> `guest`.
+ * Only updates an existing visitor's display name when `allowNameUpdate` is true or no name is set yet.
  */
 export async function upsertGalleryVisitor(
   db: Db,
@@ -282,6 +305,7 @@ export async function upsertGalleryVisitor(
     email: string;
     name?: string | null;
     role: GallerySessionRole;
+    allowNameUpdate?: boolean;
   },
 ) {
   const normalized = opts.email.trim().toLowerCase();
@@ -298,11 +322,14 @@ export async function upsertGalleryVisitor(
   if (existing) {
     const nextRole: GallerySessionRole =
       existing.role === "client" || opts.role === "client" ? "client" : "guest";
+    const shouldUpdateName =
+      Boolean(cleanName) &&
+      (opts.allowNameUpdate !== false || !existing.name);
     const [updated] = await db
       .update(galleryVisitors)
       .set({
         role: nextRole,
-        name: cleanName ?? existing.name,
+        name: shouldUpdateName ? cleanName : existing.name,
         viewCount: sql`${galleryVisitors.viewCount} + 1`,
         lastViewedAt: now,
       })
@@ -328,6 +355,20 @@ export async function upsertGalleryVisitor(
   return created!;
 }
 
+/**
+ * Defense-in-depth check: verify a `gallery_visitors` row may be used by the current
+ * effective viewer role. Prevents a `guest` session from ever reading or mutating
+ * a `client` visitor record (e.g. from pre-existing cookies).
+ */
+export function isVisitorAccessibleToRole(
+  visitorRole: GallerySessionRole,
+  effectiveRole: EffectiveViewerRole | null,
+): boolean {
+  if (!effectiveRole) return false;
+  if (effectiveRole === "admin" || effectiveRole === "client") return true;
+  return visitorRole !== "client";
+}
+
 export type ResolvedGalleryViewer = {
   isAdmin: boolean;
   isStudioOwner: boolean;
@@ -346,7 +387,14 @@ export async function resolveGalleryViewer(
   context: APIContext | AstroGlobal,
   gallery: Pick<
     Gallery,
-    "id" | "studioId" | "status" | "privacyMode" | "requireGuestEmail"
+    | "id"
+    | "studioId"
+    | "status"
+    | "privacyMode"
+    | "requireGuestEmail"
+    | "clientAccessTokenHash"
+    | "galleryPasswordHash"
+    | "downloadPinHash"
   >,
   sessionSecret: string,
 ): Promise<ResolvedGalleryViewer> {
@@ -378,11 +426,22 @@ export async function resolveGalleryViewer(
   const cookieToken = context.cookies.get(
     gallerySessionCookieName(gallery.id),
   )?.value;
-  const session = await verifyGallerySessionToken(
+  const rawSession = await verifyGallerySessionToken(
     cookieToken,
     gallery.id,
     sessionSecret,
   );
+  let session = rawSession;
+  if (rawSession) {
+    const versions = await computeGalleryCredentialVersions(
+      gallery,
+      sessionSecret,
+    );
+    session = validateGallerySessionForPolicy(rawSession, {
+      privacyMode: gallery.privacyMode,
+      ...versions,
+    });
+  }
 
   const canAccess = previewAsClient
     ? gallery.status !== "archived"

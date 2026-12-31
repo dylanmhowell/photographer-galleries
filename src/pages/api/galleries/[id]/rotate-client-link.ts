@@ -3,11 +3,12 @@ import { and, eq } from "drizzle-orm";
 import { galleries } from "../../../../db/schema";
 import { isDemoUserEmail } from "../../../../lib/env";
 import { buildClientAccessUrl, mintClientAccessCredentials } from "../../../../lib/client-link";
+import { invalidateGalleryMediaCache } from "../../../../lib/media-cache";
 import { requirePhotographer } from "../../../../lib/request";
 
 export const POST: APIRoute = async (context) => {
   const galleryId = context.params.id?.trim();
-  const { user, studio, db, env } = await requirePhotographer(context);
+  const { user, studio, db, env, kv } = await requirePhotographer(context);
   if (!user || !studio) {
     return context.redirect("/login");
   }
@@ -31,6 +32,8 @@ export const POST: APIRoute = async (context) => {
     .update(galleries)
     .set({ clientAccessTokenHash: tokenHash, clientAccessTokenEnc: tokenEnc, updatedAt: new Date() })
     .where(eq(galleries.id, gallery.id));
+
+  await invalidateGalleryMediaCache(gallery.id, kv);
 
   const clientUrl = buildClientAccessUrl({ appUrl: env.APP_URL, slug: gallery.slug, rawToken });
   context.cookies.set(`pg_client_link_${gallery.id}`, clientUrl, {

@@ -4,15 +4,12 @@ import { galleries } from "../../../../../db/schema";
 import { isDemoUserEmail } from "../../../../../lib/env";
 import {
   maxUploadBytesForObjectKey,
+  ORIGINAL_IMAGE_CONTENT_TYPES,
   verifyWorkerUploadToken,
 } from "../../../../../lib/r2";
 import { requirePhotographer } from "../../../../../lib/request";
 
-const ALLOWED_CONTENT_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-]);
+const ALLOWED_CONTENT_TYPES = new Set<string>(ORIGINAL_IMAGE_CONTENT_TYPES);
 
 /**
  * Zero-config Worker R2 binding upload target used when direct S3 presigned
@@ -48,7 +45,13 @@ export const PUT: APIRoute = async (context) => {
   const sig = context.url.searchParams.get("sig") ?? "";
 
   const expectedPrefix = `studios/${studio.id}/galleries/${gallery.id}/`;
-  if (!key.startsWith(expectedPrefix) || !ALLOWED_CONTENT_TYPES.has(contentType)) {
+  const keySegments = key.split("/");
+  if (
+    !key.startsWith(expectedPrefix) ||
+    keySegments.includes("..") ||
+    keySegments.includes(".") ||
+    !ALLOWED_CONTENT_TYPES.has(contentType)
+  ) {
     return Response.json({ ok: false, error: "Invalid upload target" }, { status: 400 });
   }
 

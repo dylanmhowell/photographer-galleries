@@ -108,17 +108,42 @@ export async function deliverGalleryToCrm(opts: {
   secret: string;
   payload: CrmGalleryWebhookPayload;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }): Promise<CrmDeliveryResult> {
+  const safeUrl = sanitizePublicHttpsUrl(opts.url);
+  if (!safeUrl) {
+    return {
+      ok: false,
+      status: 0,
+      error: "Invalid CRM webhook URL",
+    };
+  }
+
   const doFetch = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    Math.max(500, opts.timeoutMs ?? 10_000),
+  );
   try {
-    const res = await doFetch(opts.url, {
+    const res = await doFetch(safeUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${opts.secret}`,
       },
       body: JSON.stringify(opts.payload),
+      redirect: "manual",
+      signal: controller.signal,
     });
+
+    if (res.status >= 300 && res.status < 400) {
+      return {
+        ok: false,
+        status: res.status,
+        error: `CRM webhook redirected unexpectedly (HTTP ${res.status})`,
+      };
+    }
 
     const data = (await res.json().catch(() => null)) as {
       ok?: boolean;
@@ -147,6 +172,8 @@ export async function deliverGalleryToCrm(opts: {
       status: 0,
       error: err instanceof Error ? err.message : "Network error reaching CRM",
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -316,8 +343,17 @@ export async function dispatchCrmActivityWebhook(opts: {
         Authorization: `Bearer ${config.secret}`,
       },
       body: JSON.stringify(payload),
+      redirect: "manual",
       signal: controller.signal,
     });
+    if (res.status >= 300 && res.status < 400) {
+      return {
+        sent: true,
+        ok: false,
+        status: res.status,
+        error: `CRM activity webhook redirected unexpectedly (HTTP ${res.status})`,
+      };
+    }
     return {
       sent: true,
       ok: res.ok,

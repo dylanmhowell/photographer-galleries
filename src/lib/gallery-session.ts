@@ -21,8 +21,27 @@ export type GallerySessionPayload = {
   email?: string;
   /** Whether the guest has entered the full-res download PIN for this gallery */
   pinVerified?: boolean;
+  /** Keyed HMAC fingerprint of `galleries.clientAccessTokenHash` (revokes Client sessions on link rotation) */
+  cv?: string;
+  /** Keyed HMAC fingerprint of `galleries.galleryPasswordHash` (revokes sessions on password add/change) */
+  pv?: string;
+  /** Keyed HMAC fingerprint of `galleries.downloadPinHash` (revokes `pinVerified` on PIN add/change) */
+  dv?: string;
   /** Epoch seconds when this session expires */
   exp: number;
+};
+
+export type GalleryCredentialVersions = {
+  clientVersion: string;
+  passwordVersion: string | null;
+  pinVersion: string | null;
+};
+
+export type GallerySessionPolicyCheck = {
+  privacyMode: "standard" | "password" | "private";
+  clientVersion?: string;
+  passwordVersion?: string | null;
+  pinVersion?: string | null;
 };
 
 const COOKIE_PREFIX = "pg_gs_";
@@ -46,6 +65,91 @@ async function signPayload(payloadB64: string, secret: string): Promise<string> 
     new TextEncoder().encode(payloadB64),
   );
   return Buffer.from(new Uint8Array(sig)).toString("base64url");
+}
+
+async function credentialFingerprint(
+  secret: string,
+  domain: "cv" | "pv" | "dv",
+  hashValue: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`gsv1:${domain}:${hashValue}`),
+  );
+  return [...new Uint8Array(sig)]
+    .slice(0, 8)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Derive non-sensitive keyed HMAC fingerprints from a gallery's stored credential hashes.
+ * Used to immediately revoke stateless gallery cookies whenever the Client Link is rotated,
+ * the gallery password is added/changed, or the download PIN is added/changed.
+ */
+export async function computeGalleryCredentialVersions(
+  gallery: {
+    clientAccessTokenHash: string;
+    galleryPasswordHash?: string | null;
+    downloadPinHash?: string | null;
+  },
+  secret: string,
+): Promise<GalleryCredentialVersions> {
+  const [clientVersion, passwordVersion, pinVersion] = await Promise.all([
+    credentialFingerprint(secret, "cv", gallery.clientAccessTokenHash),
+    gallery.galleryPasswordHash
+      ? credentialFingerprint(secret, "pv", gallery.galleryPasswordHash)
+      : Promise.resolve(null),
+    gallery.downloadPinHash
+      ? credentialFingerprint(secret, "dv", gallery.downloadPinHash)
+      : Promise.resolve(null),
+  ]);
+  return { clientVersion, passwordVersion, pinVersion };
+}
+
+/**
+ * Enforce credential-version revocation against a verified gallery session token.
+ * - Client sessions are revoked if the Client Link was rotated (`cv` mismatch) or a
+ *   gallery password was added/changed (`pv` mismatch).
+ * - Guest sessions on password-protected galleries are revoked if the gallery password
+ *   was added/changed or privacy escalated from `standard` -> `password`.
+ * - Guest `pinVerified` is stripped if the download PIN was added/changed (`dv` mismatch).
+ */
+export function validateGallerySessionForPolicy(
+  session: GallerySessionPayload | null,
+  policy: GallerySessionPolicyCheck,
+): GallerySessionPayload | null {
+  if (!session) return null;
+
+  if (session.role === "client") {
+    if (policy.clientVersion && session.cv !== policy.clientVersion) {
+      return null;
+    }
+    if (policy.passwordVersion && session.pv !== policy.passwordVersion) {
+      return null;
+    }
+    return session;
+  }
+
+  if (policy.privacyMode === "password") {
+    if (!policy.passwordVersion || session.pv !== policy.passwordVersion) {
+      return null;
+    }
+  }
+
+  if (session.pinVerified && policy.pinVersion && session.dv !== policy.pinVersion) {
+    return { ...session, pinVerified: false, dv: undefined };
+  }
+
+  return session;
 }
 
 export async function createGallerySessionToken(

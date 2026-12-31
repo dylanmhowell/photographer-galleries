@@ -76,8 +76,18 @@ export async function triggerBlogDeployHook(opts: {
         ...(opts.storyTitle ? { storyTitle: opts.storyTitle } : {}),
         triggeredAt: new Date().toISOString(),
       }),
+      redirect: "manual",
       signal: controller.signal,
     });
+
+    if (res.status >= 300 && res.status < 400) {
+      return {
+        triggered: true,
+        ok: false,
+        status: res.status,
+        error: `Deploy hook redirected unexpectedly (HTTP ${res.status})`,
+      };
+    }
 
     if (!res.ok) {
       return {
