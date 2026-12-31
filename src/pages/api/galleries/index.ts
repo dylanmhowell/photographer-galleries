@@ -3,9 +3,10 @@ import { z } from "zod";
 import { galleries, scenes } from "../../../db/schema";
 import { isDemoUserEmail } from "../../../lib/env";
 import { addMonths, generateUniqueGallerySlug } from "../../../lib/galleries";
-import { createId, createSecretToken } from "../../../lib/id";
+import { createId } from "../../../lib/id";
 import { requirePhotographer } from "../../../lib/request";
-import { hashSecret, sha256Hex } from "../../../lib/security";
+import { hashSecret } from "../../../lib/security";
+import { buildClientAccessUrl, mintClientAccessCredentials } from "../../../lib/client-link";
 
 const createGallerySchema = z.object({
   title: z.string().trim().min(1).max(160),
@@ -82,13 +83,11 @@ export const POST: APIRoute = async (context) => {
 
   const slug = await generateUniqueGallerySlug(db, data.slug || data.title);
   const galleryId = createId();
-  const rawClientToken = createSecretToken();
-  const [clientAccessTokenHash, galleryPasswordHash, downloadPinHash] =
-    await Promise.all([
-      sha256Hex(rawClientToken),
-      data.galleryPassword ? hashSecret(data.galleryPassword) : Promise.resolve(null),
-      data.downloadPin ? hashSecret(data.downloadPin) : Promise.resolve(null),
-    ]);
+  const { rawToken, tokenHash, tokenEnc } = await mintClientAccessCredentials(env.GALLERY_SESSION_SECRET);
+  const [galleryPasswordHash, downloadPinHash] = await Promise.all([
+    data.galleryPassword ? hashSecret(data.galleryPassword) : Promise.resolve(null),
+    data.downloadPin ? hashSecret(data.downloadPin) : Promise.resolve(null),
+  ]);
 
   await db.insert(galleries).values({
     id: galleryId,
@@ -107,7 +106,8 @@ export const POST: APIRoute = async (context) => {
     downloadPinHash,
     clientName: data.clientName || null,
     clientEmail: data.clientEmail ? data.clientEmail.toLowerCase() : null,
-    clientAccessTokenHash,
+    clientAccessTokenHash: tokenHash,
+    clientAccessTokenEnc: tokenEnc,
     crmJobId: data.crmJobId || null,
     expiresAt,
   });
@@ -121,10 +121,7 @@ export const POST: APIRoute = async (context) => {
   });
 
   // Pass the newly minted one-time Client Link via short-lived HttpOnly cookie (never in URL).
-  const clientUrl = new URL(
-    `/g/${encodeURIComponent(slug)}/client/${encodeURIComponent(rawClientToken)}`,
-    env.APP_URL,
-  ).toString();
+  const clientUrl = buildClientAccessUrl({ appUrl: env.APP_URL, slug, rawToken });
   context.cookies.set(`pg_client_link_${galleryId}`, clientUrl, {
     path: `/app/galleries/${galleryId}`,
     httpOnly: true,

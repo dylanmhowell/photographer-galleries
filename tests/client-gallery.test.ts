@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sendGalleryOtpEmail } from "../src/lib/email";
+import {
+  sendGalleryDeliveryEmail,
+  sendGalleryOtpEmail,
+} from "../src/lib/email";
 import {
   canRoleViewPhoto,
   createClientPreAuthToken,
@@ -17,6 +20,11 @@ import {
 } from "../src/lib/gallery-access";
 import { createSecretToken } from "../src/lib/id";
 import { sha256Hex } from "../src/lib/security";
+import {
+  buildClientAccessUrl,
+  mintClientAccessCredentials,
+  recoverClientAccessUrl,
+} from "../src/lib/client-link";
 
 test("client access link verification matches SHA-256 hash and rejects tampered or malformed tokens", async () => {
   const rawToken = createSecretToken();
@@ -51,6 +59,41 @@ test("client pre-auth tokens enforce gallery binding and expiry", async () => {
   assert.equal(
     await verifyClientPreAuthToken(expired, "gal_boudoir_1", secret),
     false,
+  );
+});
+
+test("encrypted Client Link tokens can be recovered and still verify against the stored hash", async () => {
+  const masterSecret = "a-super-secret-master-key-that-is-at-least-32-chars!";
+  const { rawToken, tokenHash, tokenEnc } = await mintClientAccessCredentials(
+    masterSecret,
+  );
+
+  assert.equal(
+    await verifyClientAccessToken(rawToken, tokenHash),
+    true,
+  );
+
+  const recoveredUrl = await recoverClientAccessUrl({
+    slug: "private-session",
+    clientAccessTokenEnc: tokenEnc,
+    appUrl: "https://galleries.example.com",
+    masterSecret,
+  });
+
+  assert.equal(recoveredUrl, buildClientAccessUrl({
+    appUrl: "https://galleries.example.com",
+    slug: "private-session",
+    rawToken,
+  }));
+
+  assert.equal(
+    await recoverClientAccessUrl({
+      slug: "private-session",
+      clientAccessTokenEnc: null,
+      appUrl: "https://galleries.example.com",
+      masterSecret,
+    }),
+    null,
   );
 });
 
@@ -211,4 +254,13 @@ test("email normalization, archive price formatting, and dev OTP console fallbac
     studioName: "Test Studio",
   });
   assert.deepEqual(otpResult, { delivered: true, mode: "console" });
+
+  const deliveryResult = await sendGalleryDeliveryEmail({
+    env: {},
+    to: "client@example.com",
+    galleryTitle: "Private Session",
+    guestUrl: "https://galleries.example.com/g/private-session",
+    studioName: "Test Studio",
+  });
+  assert.deepEqual(deliveryResult, { delivered: true, mode: "console" });
 });

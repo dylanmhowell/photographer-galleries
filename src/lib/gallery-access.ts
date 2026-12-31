@@ -168,6 +168,10 @@ export function clientPreAuthCookieName(galleryId: string): string {
   return `${PREAUTH_COOKIE_PREFIX}${safe}`;
 }
 
+export function previewGuestCookieName(galleryId: string): string {
+  return `pg_preview_guest_${galleryId}`;
+}
+
 async function signPreAuth(payloadB64: string, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
@@ -315,6 +319,8 @@ export async function upsertGalleryVisitor(
 
 export type ResolvedGalleryViewer = {
   isAdmin: boolean;
+  isStudioOwner: boolean;
+  previewAsGuest: boolean;
   adminEmail: string | null;
   adminName: string | null;
   session: GallerySessionPayload | null;
@@ -332,19 +338,27 @@ export async function resolveGalleryViewer(
   sessionSecret: string,
 ): Promise<ResolvedGalleryViewer> {
   let isAdmin = false;
+  let isStudioOwner = false;
+  let previewAsGuest = false;
   let adminEmail: string | null = null;
   let adminName: string | null = null;
 
   try {
     const auth = await requirePhotographer(context);
     if (auth.studio && auth.studio.id === gallery.studioId) {
-      isAdmin = true;
+      isStudioOwner = true;
       adminEmail = auth.user?.email ?? auth.studio.contactEmail ?? null;
       adminName = auth.studio.photographerName ?? auth.user?.name ?? auth.studio.name;
     }
   } catch {
-    isAdmin = false;
+    isStudioOwner = false;
   }
+
+  const previewCookie = context.cookies.get(
+    previewGuestCookieName(gallery.id),
+  )?.value;
+  previewAsGuest = isStudioOwner && previewCookie === "1";
+  isAdmin = isStudioOwner && !previewAsGuest;
 
   const cookieToken = context.cookies.get(
     gallerySessionCookieName(gallery.id),
@@ -372,6 +386,8 @@ export async function resolveGalleryViewer(
 
   return {
     isAdmin,
+    isStudioOwner,
+    previewAsGuest,
     adminEmail,
     adminName,
     session,

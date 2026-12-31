@@ -158,6 +158,8 @@ export const galleries = pgTable(
     clientEmail: text("client_email"),
     /** SHA-256 hash of the secret client token used at /g/<slug>/client/<token> */
     clientAccessTokenHash: text("client_access_token_hash").notNull(),
+    /** AES-256-GCM ciphertext (v1:<iv>:<ciphertext>) of the raw Client Link token, encrypted with GALLERY_SESSION_SECRET via encryptAtRest. Null for galleries created before this column existed. */
+    clientAccessTokenEnc: text("client_access_token_enc"),
     /** Whether the Client tier can hide individual photos from Guests */
     clientCanHidePhotos: boolean("client_can_hide_photos").notNull().default(true),
     /** Optional link back to photographer-crm job id */

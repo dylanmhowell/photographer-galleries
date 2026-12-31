@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { galleries } from "../../../../db/schema";
+import { recoverClientAccessUrl } from "../../../../lib/client-link";
 import {
   buildCrmWebhookPayload,
   deliverGalleryToCrm,
@@ -29,6 +30,13 @@ export const POST: APIRoute = async (context) => {
     return context.redirect("/app?error=gallery_not_found");
   }
 
+  const recoveredUrl = await recoverClientAccessUrl({
+    slug: gallery.slug,
+    clientAccessTokenEnc: gallery.clientAccessTokenEnc,
+    appUrl: env.APP_URL,
+    masterSecret: env.GALLERY_SESSION_SECRET,
+  });
+
   const crmConfig = await resolveCrmWebhookConfig(studio, env);
   if (!crmConfig) {
     return context.redirect(
@@ -53,6 +61,7 @@ export const POST: APIRoute = async (context) => {
   const payload = buildCrmWebhookPayload({
     gallery,
     appUrl: env.APP_URL,
+    clientUrl: recoveredUrl || undefined,
     password: password || undefined,
     downloadPin: downloadPin || undefined,
     message: message || undefined,
