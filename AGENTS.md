@@ -22,12 +22,13 @@ If `.env.local` is not configured yet:
 1. Run `neon init -y --services postgres,auth` and `neon deploy` to provision Postgres + Neon Auth and pull connection strings into `.env.local`.
 2. Create a private Cloudflare R2 bucket (e.g. `cf r2 bucket create photographer-galleries`) and set `CF_R2_BUCKET` in `.env.local`.
 3. Add `CF_WORKER_NAME`, optional `CF_DOMAIN`, generated `NEON_AUTH_COOKIE_SECRET`, `GALLERY_SESSION_SECRET`, `CRON_SECRET`, `RENEWAL_WEBHOOK_SECRET`, and `APP_URL` / `PUBLIC_APP_URL` to `.env.local` (see `.env.example`).
-4. Push the schema (`npm run db:push`), deploy (`npm run deploy`), upload secrets (`npm run secrets:push`, which keeps the owner credential `DATABASE_URL_UNPOOLED` off the Worker), and trust the deployed URL in Neon Auth (`neon neon-auth domain add <APP_URL>`).
+4. Apply migrations (`npm run db:migrate`; use `npm run db:generate` after editing `src/db/schema.ts`), deploy (`npm run deploy`), upload secrets (`npm run secrets:push`, which keeps the owner credential `DATABASE_URL_UNPOOLED` off the Worker), and trust the deployed URL in Neon Auth (`neon neon-auth domain add <APP_URL>`).
 
 ### Quality checks
 
 Run before opening a PR:
 
+- `npm run db:check` (Drizzle migration journal consistency)
 - `npm run check` (Astro + TypeScript strict check)
 - `npm test` (unit tests)
 - `npm run build` (production Cloudflare Worker bundle)

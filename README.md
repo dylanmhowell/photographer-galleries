@@ -137,11 +137,11 @@ Key variables in `.env.local`:
 - *(Optional)* `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` — without `RESEND_API_KEY`, OTP codes, delivery emails, and expiry reminders log to the server console for local development
 - *(Optional)* `APP_NAME`, `APP_LOGO_URL`, `APP_FAVICON_URL`, `APP_FAVICON_ICO_URL`, `APP_APPLE_TOUCH_ICON_URL` — customize deployment-level chrome branding
 
-### 5. Push database schema, deploy Worker, upload secrets & trust domain
+### 5. Run database migrations, deploy Worker, upload secrets & trust domain
 
 ```bash
-# 1. Push Drizzle schema to Neon Postgres
-npm run db:push
+# 1. Apply committed Drizzle SQL migrations to Neon Postgres
+npm run db:migrate
 
 # 2. Build and deploy the Cloudflare Worker
 npm run deploy
@@ -154,7 +154,7 @@ npm run secrets:push
 neon neon-auth domain add https://galleries.yourdomain.com
 ```
 
-The `galleries` table now includes `client_access_token_enc` for encrypted Client Link storage. Existing deployments must run `npm run db:push` before recoverable Client Links work.
+Production deployments use versioned SQL migrations in `drizzle/` (`npm run db:generate` when changing `src/db/schema.ts`, then `npm run db:migrate`). For quick local prototyping or migrating an existing pre-migration database that was initialized with `db:push`, `npm run db:push` remains available.
 
 ### 6. Create your studio owner account
 
@@ -176,10 +176,10 @@ DEMO_PASSWORD=replace-with-strong-demo-password
 DEMO_STUDIO_NAME="Cedar & Light Photography"
 ```
 
-3. Push schema, deploy, upload secrets, trust the demo origin, and seed sample galleries & blog stories:
+3. Apply migrations, deploy, upload secrets, trust the demo origin, and seed sample galleries & blog stories:
 
 ```bash
-npm run db:push:demo
+npm run db:migrate:demo
 npm run deploy:demo
 npm run secrets:push:demo
 neon neon-auth domain add https://demo.yourdomain.com

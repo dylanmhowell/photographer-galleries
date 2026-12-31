@@ -22,6 +22,9 @@
     "astro": "astro",
     "generate-types": "cf workers types",
     "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
+    "db:migrate": "drizzle-kit migrate",
+    "db:migrate:demo": "node --env-file=.env.demo node_modules/drizzle-kit/bin.cjs migrate",
     "db:push": "drizzle-kit push",
     "db:push:demo": "node --env-file=.env.demo node_modules/drizzle-kit/bin.cjs push",
     "db:studio": "drizzle-kit studio"
