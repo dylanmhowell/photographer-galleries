@@ -257,6 +257,13 @@ function initUploader(): void {
 
   let uploading = false;
 
+  function handleBeforeUnload(event: BeforeUnloadEvent): void {
+    if (!uploading) return;
+    event.preventDefault();
+  }
+
+  window.addEventListener("beforeunload", handleBeforeUnload);
+
   function setProgress(done: number, total: number, message: string): void {
     if (statusBox) statusBox.hidden = false;
     if (statusText) statusText.textContent = message;

@@ -44,7 +44,7 @@ function initGalleryFoldersAndSort(): void {
       });
     });
 
-  // 3. Collapsible Folder Manager panel
+  // 3. Collapsible Folder Manager panel & filter tabs
   const managerToggle = root.querySelector<HTMLButtonElement>(
     "[data-folder-manager-toggle]",
   );
@@ -54,6 +54,141 @@ function initGalleryFoldersAndSort(): void {
   const filterTabsContainer = root.querySelector<HTMLElement>(
     "[data-folder-filter-tabs]",
   );
+
+  // 4. Add folder via JSON fetch so creating a folder never reloads the page
+  //    or cancels in-progress image uploads.
+  const addFolderForm = root.querySelector<HTMLFormElement>("[data-add-folder-form]");
+  const addFolderStatus = root.querySelector<HTMLElement>("[data-add-folder-status]");
+  const uploadSceneSelect = document.querySelector("[data-scene-select]") as HTMLSelectElement | null;
+  const bulkSceneSelect = root.querySelector("[data-bulk-scene-select]") as HTMLSelectElement | null;
+
+  function setAddFolderStatus(message: string, isError = false): void {
+    if (!addFolderStatus) return;
+    if (!message) {
+      addFolderStatus.hidden = true;
+      addFolderStatus.textContent = "";
+      return;
+    }
+    addFolderStatus.hidden = false;
+    addFolderStatus.textContent = message;
+    addFolderStatus.className = isError
+      ? "mt-2 text-xs font-semibold text-rose-700"
+      : "mt-2 text-xs font-semibold text-teal-800";
+  }
+
+  function appendSceneOption(
+    select: HTMLSelectElement | null,
+    scene: { id: string; name: string },
+  ): void {
+    if (!select) return;
+    if (Array.from(select.options).some((opt) => opt.value === scene.id)) return;
+    const option = document.createElement("option");
+    option.value = scene.id;
+    option.textContent = scene.name;
+    const unassignedOption = Array.from(select.options).find((opt) => opt.value === "");
+    if (unassignedOption) {
+      select.insertBefore(option, unassignedOption);
+    } else {
+      select.appendChild(option);
+    }
+  }
+
+  function buildSceneFilterHref(sceneId: string): string {
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set("scene", sceneId);
+    nextUrl.searchParams.delete("notice");
+    nextUrl.searchParams.delete("error");
+    return `${nextUrl.pathname}${nextUrl.search}`;
+  }
+
+  function appendFilterTab(scene: { id: string; name: string }): void {
+    if (!filterTabsContainer) return;
+    if (
+      filterTabsContainer.querySelector(`[data-folder-tab='${CSS.escape(scene.id)}']`)
+    ) {
+      return;
+    }
+    const tab = document.createElement("a");
+    tab.href = buildSceneFilterHref(scene.id);
+    tab.dataset.folderTab = scene.id;
+    tab.dataset.sceneFilterLink = scene.id;
+    tab.className =
+      "rounded-lg border px-3 py-1.5 text-sm font-semibold transition border-[var(--color-line)] bg-white text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]";
+    tab.textContent = `${scene.name} (0)`;
+    const unassignedTab = filterTabsContainer.querySelector<HTMLElement>(
+      "[data-folder-tab='unassigned']",
+    );
+    if (unassignedTab) {
+      filterTabsContainer.insertBefore(tab, unassignedTab);
+    } else {
+      filterTabsContainer.appendChild(tab);
+    }
+  }
+
+  let creatingFolder = false;
+  addFolderForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (isDemo || creatingFolder) return;
+
+    const nameInput = addFolderForm.querySelector<HTMLInputElement>("input[name='name']");
+    const submitBtn = addFolderForm.querySelector<HTMLButtonElement>("button[type='submit']");
+    const name = nameInput?.value.trim() ?? "";
+    if (!name) {
+      setAddFolderStatus(`Please enter a ${sectionSingular.toLowerCase()} name.`, true);
+      nameInput?.focus();
+      return;
+    }
+
+    creatingFolder = true;
+    if (submitBtn) submitBtn.disabled = true;
+    setAddFolderStatus(`Adding ${sectionSingular.toLowerCase()}…`);
+
+    try {
+      const res = await fetch(
+        `/api/galleries/${encodeURIComponent(galleryId)}/scenes`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            action: "create",
+            name,
+          }),
+        },
+      );
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        scene?: { id: string; name: string; slug: string; sortOrder: number };
+      } | null;
+
+      if (!res.ok || !data?.ok || !data.scene) {
+        setAddFolderStatus(
+          data?.error === "demo_readonly"
+            ? "Demo mode is read-only."
+            : `Could not add ${sectionSingular.toLowerCase()}. Please try again.`,
+          true,
+        );
+        return;
+      }
+
+      appendSceneOption(uploadSceneSelect, data.scene);
+      appendSceneOption(bulkSceneSelect, data.scene);
+      appendFilterTab(data.scene);
+      if (nameInput) nameInput.value = "";
+      setAddFolderStatus(`Added "${data.scene.name}".`);
+    } catch {
+      setAddFolderStatus(
+        `Network error while adding ${sectionSingular.toLowerCase()}.`,
+        true,
+      );
+    } finally {
+      creatingFolder = false;
+      if (submitBtn) submitBtn.disabled = isDemo;
+    }
+  });
 
   managerToggle?.addEventListener("click", () => {
     if (!managerPanel) return;

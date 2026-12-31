@@ -451,6 +451,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
         <form
           method="POST"
           action={`/api/galleries/${gallery.id}/scenes`}
+          data-add-folder-form
           class="flex items-center gap-2"
         >
           <input type="hidden" name="action" value="create" />
@@ -459,6 +460,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
             type="text"
             name="name"
             required
+            maxlength="80"
             placeholder={`New ${sectionLabel.singularLower} name (e.g. Ceremony)`}
             class="rounded-lg border border-[var(--color-line)] bg-white px-3 py-1.5 text-sm"
             disabled={isDemo}
@@ -482,6 +484,14 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
         )}
       </div>
     </div>
+
+    <p
+      data-add-folder-status
+      role="status"
+      aria-live="polite"
+      hidden
+      class="mt-2 text-xs font-semibold"
+    ></p>
 
     {/* Collapsible Folder Manager: Reorder, Rename & Delete */}
     {galleryScenes.length > 0 && (
