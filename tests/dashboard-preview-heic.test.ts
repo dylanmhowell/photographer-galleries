@@ -6,8 +6,11 @@ import {
   filterStudioGalleries,
 } from "../src/lib/galleries";
 import {
+  extractPreviewGuestCookieNames,
+  isAdminAppReferer,
   parseGalleryPreviewMode,
   previewGuestCookieName,
+  resolveEffectiveMediaPreviewMode,
 } from "../src/lib/gallery-access";
 import {
   isHeicFile,
@@ -233,6 +236,117 @@ test("parseGalleryPreviewMode returns null for 'admin' and 'invalid'", () => {
 test("previewGuestCookieName returns stable prefixed name", () => {
   assert.equal(previewGuestCookieName("abc123"), "pg_preview_guest_abc123");
   assert.equal(previewGuestCookieName("xyz"), "pg_preview_guest_xyz");
+});
+
+// ── extractPreviewGuestCookieNames ───────────────────────────────────────────
+
+test("extractPreviewGuestCookieNames returns matching preview cookies and ignores others", () => {
+  const header =
+    "__Secure-neon-auth.session_token=abc; pg_preview_guest_gal_1=guest; pg_gs_gal_1=tok; pg_preview_guest_gal-2=client";
+  assert.deepEqual(extractPreviewGuestCookieNames(header), [
+    "pg_preview_guest_gal_1",
+    "pg_preview_guest_gal-2",
+  ]);
+});
+
+test("extractPreviewGuestCookieNames deduplicates and rejects malformed cookie names", () => {
+  const header =
+    "pg_preview_guest_gal1=guest; pg_preview_guest_gal1=client; pg_preview_guest_=guest; pg_preview_guest_bad/name=guest";
+  assert.deepEqual(extractPreviewGuestCookieNames(header), [
+    "pg_preview_guest_gal1",
+  ]);
+  assert.deepEqual(extractPreviewGuestCookieNames(null), []);
+  assert.deepEqual(extractPreviewGuestCookieNames(""), []);
+});
+
+// ── isAdminAppReferer ────────────────────────────────────────────────────────
+
+test("isAdminAppReferer matches same-origin /app and /app/* routes only", () => {
+  const origin = "https://demo.example.com";
+  assert.equal(isAdminAppReferer("https://demo.example.com/app", origin), true);
+  assert.equal(
+    isAdminAppReferer("https://demo.example.com/app?status=active", origin),
+    true,
+  );
+  assert.equal(
+    isAdminAppReferer("https://demo.example.com/app/galleries/gal_1", origin),
+    true,
+  );
+  assert.equal(
+    isAdminAppReferer("https://demo.example.com/app/analytics/gal_1", origin),
+    true,
+  );
+
+  // Client gallery, lookalike prefix, cross-origin, and missing referers must not match
+  assert.equal(
+    isAdminAppReferer("https://demo.example.com/g/demo-elena-private-studio", origin),
+    false,
+  );
+  assert.equal(
+    isAdminAppReferer("https://demo.example.com/application", origin),
+    false,
+  );
+  assert.equal(isAdminAppReferer("https://evil.example.com/app", origin), false);
+  assert.equal(isAdminAppReferer("not-a-url", origin), false);
+  assert.equal(isAdminAppReferer(null, origin), false);
+});
+
+// ── resolveEffectiveMediaPreviewMode ─────────────────────────────────────────
+
+test("resolveEffectiveMediaPreviewMode bypasses preview cookie for studio owner on /app", () => {
+  assert.deepEqual(
+    resolveEffectiveMediaPreviewMode({
+      isStudioOwner: true,
+      rawPreviewCookie: "guest",
+      refererHeader: "https://demo.example.com/app",
+      requestOrigin: "https://demo.example.com",
+    }),
+    { previewMode: null, bypassedPreviewForAdminApp: true },
+  );
+
+  assert.deepEqual(
+    resolveEffectiveMediaPreviewMode({
+      isStudioOwner: true,
+      rawPreviewCookie: "client",
+      refererHeader: "https://demo.example.com/app/galleries/gal_1",
+      requestOrigin: "https://demo.example.com",
+    }),
+    { previewMode: null, bypassedPreviewForAdminApp: true },
+  );
+});
+
+test("resolveEffectiveMediaPreviewMode preserves preview cookie on client gallery or direct media requests", () => {
+  assert.deepEqual(
+    resolveEffectiveMediaPreviewMode({
+      isStudioOwner: true,
+      rawPreviewCookie: "guest",
+      refererHeader: "https://demo.example.com/g/demo-elena-private-studio",
+      requestOrigin: "https://demo.example.com",
+    }),
+    { previewMode: "guest", bypassedPreviewForAdminApp: false },
+  );
+
+  assert.deepEqual(
+    resolveEffectiveMediaPreviewMode({
+      isStudioOwner: true,
+      rawPreviewCookie: "guest",
+      refererHeader: null,
+      requestOrigin: "https://demo.example.com",
+    }),
+    { previewMode: "guest", bypassedPreviewForAdminApp: false },
+  );
+});
+
+test("resolveEffectiveMediaPreviewMode never grants preview or bypass to non-owners", () => {
+  assert.deepEqual(
+    resolveEffectiveMediaPreviewMode({
+      isStudioOwner: false,
+      rawPreviewCookie: "client",
+      refererHeader: "https://demo.example.com/app",
+      requestOrigin: "https://demo.example.com",
+    }),
+    { previewMode: null, bypassedPreviewForAdminApp: false },
+  );
 });
 
 // ── isHeicFile ───────────────────────────────────────────────────────────────

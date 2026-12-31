@@ -45,7 +45,12 @@ export const POST: APIRoute = async (context) => {
   }
 
   if (mode === "admin") {
-    context.cookies.delete(cookieName, { path: "/" });
+    context.cookies.delete(cookieName, {
+      path: "/",
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: "lax",
+    });
     return context.redirect(
       stayOnGallery ? galleryPath : `/app/galleries/${gallery.id}`,
     );
