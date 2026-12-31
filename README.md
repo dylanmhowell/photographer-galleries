@@ -268,6 +268,34 @@ jobs:
 5. Use **Preview as guest** to see password/email gates exactly the way a visitor would.
 6. Clicking the cover photo on the gallery page sets the hero focal point; setting a new cover photo recenters it.
 
+### Inbound: Create Draft Galleries on Booking (`POST /api/webhooks/galleries`)
+
+When a job is booked in `photographer-crm`, send a `POST` request to `/api/webhooks/galleries` authenticated with `Authorization: Bearer <CRM_INBOUND_WEBHOOK_SECRET || RENEWAL_WEBHOOK_SECRET>`:
+
+```bash
+curl -X POST https://galleries.yourdomain.com/api/webhooks/galleries \
+  -H "Authorization: Bearer $CRM_INBOUND_WEBHOOK_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "crmJobId": "job_12345",
+    "title": "Hannah & Devon Wedding",
+    "eventDate": "2026-10-14",
+    "location": "Payette Lake, Idaho",
+    "clientName": "Hannah & Devon",
+    "clientEmail": "couple@example.com"
+  }'
+```
+
+This endpoint is **idempotent on `crmJobId`** (re-sending for the same job returns the existing gallery with `"created": false`) and returns `galleryId`, `slug`, `adminUrl`, `guestUrl`, and the recoverable `clientUrl`.
+
+### Outbound: Visitor, Favorites & Download Activity Sync
+
+Configure **CRM activity webhook URL** in **Studio & Branding** (or `CRM_ACTIVITY_WEBHOOK_URL`) to push structured `POST` events (`gallery.visitor_accessed`, `gallery.favorite_updated`, and `gallery.downloaded`) with `crmJobId`, `galleryId`, `visitor`, and `favorite`/`download` details back to your CRM using the same Bearer secret.
+
+### Automatic Static-Site Rebuilds (Blog Deploy Hook)
+
+Configure **Website rebuild deploy hook URL** in **Studio & Branding** (or `BLOG_DEPLOY_HOOK_URL`) — for example, a Cloudflare Pages or GitHub Actions webhook — to automatically trigger a static-site rebuild whenever a published blog story is published, edited, unpublished, or deleted, or manually via **Trigger Site Rebuild** in `/app/stories`.
+
 ### Inbound: Renew & Un-archive Galleries from `photographer-crm`
 
 When a client pays an annual archive renewal invoice, send a `POST` request to `/api/webhooks/renewal` authenticated with `Authorization: Bearer <RENEWAL_WEBHOOK_SECRET>`:

@@ -6,6 +6,7 @@ import {
   galleryVisitors,
   photos,
 } from "../../../../../db/schema";
+import { dispatchCrmActivityWebhook } from "../../../../../lib/crm-webhook";
 import {
   canRoleViewPhoto,
   fallbackClientVisitorEmail,
@@ -176,6 +177,24 @@ export const POST: APIRoute = async (context) => {
       .set({ updatedAt: new Date() })
       .where(eq(favoriteLists.id, targetList.id)),
   ]);
+
+  await dispatchCrmActivityWebhook({
+    studio: gallery.studio,
+    env,
+    event: "gallery.favorite_updated",
+    gallery,
+    visitor: {
+      id: visitorId,
+      email: viewer.session?.email ?? viewer.adminEmail ?? undefined,
+      role: viewer.effectiveRole,
+    },
+    favorite: {
+      listId: targetList.id,
+      listName: targetList.name,
+      photoId: photo.id,
+      favorited,
+    },
+  });
 
   return Response.json({
     ok: true,

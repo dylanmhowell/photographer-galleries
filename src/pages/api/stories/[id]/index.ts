@@ -17,6 +17,12 @@ import {
   generateUniqueStorySlug,
   loadStudioPhotosByIds,
 } from "../../../../lib/blog-stories-db";
+import {
+  resolveBlogDeployHookUrl,
+  resolveStoryDeployEvent,
+  shouldTriggerStoryDeployHook,
+  triggerBlogDeployHook,
+} from "../../../../lib/deploy-hook";
 import { isDemoUserEmail } from "../../../../lib/env";
 import { requirePhotographer } from "../../../../lib/request";
 
@@ -239,12 +245,30 @@ const handleUpdate: APIRoute = async (context) => {
     baseUrl: env.APP_URL,
   });
 
+  let deployHook: { triggered: boolean; ok: boolean; status: number; error?: string } | undefined;
+  const deployEvent = resolveStoryDeployEvent(existing.published, nextPublished);
+  if (deployEvent && shouldTriggerStoryDeployHook(existing.published, nextPublished)) {
+    const deployHookUrl = resolveBlogDeployHookUrl(studio, env);
+    if (deployHookUrl) {
+      deployHook = await triggerBlogDeployHook({
+        url: deployHookUrl,
+        event: deployEvent,
+        storySlug: updated!.slug,
+        storyTitle: updated!.title,
+      });
+      if (!deployHook.ok) {
+        console.error("Blog deploy hook failed after story update:", deployHook.error);
+      }
+    }
+  }
+
   return jsonResponse({
     ok: true,
     story: updated,
     mdx,
     html,
     publicJsonUrl: buildPublicStoryApiUrl(env.APP_URL, updated!.slug),
+    ...(deployHook ? { deployHook } : {}),
   });
 };
 

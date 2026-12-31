@@ -8,6 +8,7 @@ import {
   normalizeBaseUrl,
 } from "../../lib/blog-export";
 import { extractStoryPhotoIds } from "../../lib/blog-stories";
+import { resolveBlogDeployHookUrl } from "../../lib/deploy-hook";
 import { isDemoUserEmail } from "../../lib/env";
 import { resolveError, resolveNotice } from "../../lib/notices";
 import { requirePhotographerOrRedirect } from "../../lib/request";
@@ -78,6 +79,7 @@ if (previewPhotoIds.length > 0) {
 const publishedCount = studioStories.filter((s) => s.published).length;
 const draftCount = studioStories.length - publishedCount;
 const publicListUrl = `${normalizeBaseUrl(env.APP_URL)}/api/public/stories?studio=${encodeURIComponent(studio.slug)}`;
+const hasDeployHook = Boolean(resolveBlogDeployHookUrl(studio, env));
 
 function formatDate(value: Date | null) {
   if (!value) return "—";
@@ -98,14 +100,23 @@ function formatDate(value: Date | null) {
       </p>
     </div>
 
-    <button
-      type="button"
-      class="btn btn-secondary text-sm"
-      data-copy-text={publicListUrl}
-    >
-      <Icon name="copy" class="size-4" />
-      Copy Stories JSON Feed
-    </button>
+    <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        class="btn btn-secondary text-sm"
+        data-copy-text={publicListUrl}
+      >
+        <Icon name="copy" class="size-4" />
+        Copy Stories JSON Feed
+      </button>
+      {hasDeployHook && (
+        <form method="POST" action="/api/stories/rebuild">
+          <button type="submit" class="btn btn-primary text-sm" disabled={isDemo}>
+            Trigger Site Rebuild
+          </button>
+        </form>
+      )}
+    </div>
   </div>
 
   {

@@ -43,9 +43,11 @@ const studioSettingsSchema = z.object({
   defaultExpiryMonths: z.coerce.number().int().min(1).max(120).default(12),
   archiveRenewalDollars: z.string().trim().max(20).optional().default(""),
   crmWebhookUrl: z.string().trim().max(2048).optional().default(""),
+  crmActivityWebhookUrl: z.string().trim().max(2048).optional().default(""),
   crmWebhookSecret: z.string().trim().max(512).optional().default(""),
   clearCrmSecret: z.boolean().default(false),
   blogMediaBaseUrl: z.string().trim().max(2048).optional().default(""),
+  blogDeployHookUrl: z.string().trim().max(2048).optional().default(""),
   gallerySectionLabel: z.string().trim().max(32).optional().default(""),
 });
 
@@ -77,9 +79,11 @@ export const POST: APIRoute = async (context) => {
     defaultExpiryMonths: String(form.get("defaultExpiryMonths") ?? "12"),
     archiveRenewalDollars: String(form.get("archiveRenewalDollars") ?? ""),
     crmWebhookUrl: String(form.get("crmWebhookUrl") ?? ""),
+    crmActivityWebhookUrl: String(form.get("crmActivityWebhookUrl") ?? ""),
     crmWebhookSecret: String(form.get("crmWebhookSecret") ?? ""),
     clearCrmSecret: form.get("clearCrmSecret") === "on",
     blogMediaBaseUrl: String(form.get("blogMediaBaseUrl") ?? ""),
+    blogDeployHookUrl: String(form.get("blogDeployHookUrl") ?? ""),
     gallerySectionLabel: String(form.get("gallerySectionLabel") ?? ""),
   });
 
@@ -108,6 +112,14 @@ export const POST: APIRoute = async (context) => {
     }
   }
 
+  let cleanCrmActivityWebhookUrl: string | null = null;
+  if (data.crmActivityWebhookUrl) {
+    cleanCrmActivityWebhookUrl = sanitizePublicHttpsUrl(data.crmActivityWebhookUrl);
+    if (!cleanCrmActivityWebhookUrl) {
+      return context.redirect("/app/settings?error=invalid_activity_webhook_url");
+    }
+  }
+
   let cleanBlogMediaBaseUrl: string | null = null;
   if (data.blogMediaBaseUrl) {
     // Allow optional `{slug}` placeholder in the path while validating origin via public HTTPS check.
@@ -116,6 +128,14 @@ export const POST: APIRoute = async (context) => {
       return context.redirect("/app/settings?error=invalid_blog_media_url");
     }
     cleanBlogMediaBaseUrl = data.blogMediaBaseUrl.replace(/\/+$/, "");
+  }
+
+  let cleanBlogDeployHookUrl: string | null = null;
+  if (data.blogDeployHookUrl) {
+    cleanBlogDeployHookUrl = sanitizePublicHttpsUrl(data.blogDeployHookUrl);
+    if (!cleanBlogDeployHookUrl) {
+      return context.redirect("/app/settings?error=invalid_deploy_hook_url");
+    }
   }
 
   let renewalPriceCents: number | null = null;
@@ -162,8 +182,10 @@ export const POST: APIRoute = async (context) => {
       defaultExpiryMonths: data.defaultExpiryMonths,
       archiveRenewalPriceCents: renewalPriceCents,
       crmWebhookUrl: cleanCrmWebhookUrl,
+      crmActivityWebhookUrl: cleanCrmActivityWebhookUrl,
       crmWebhookSecretEnc: nextCrmSecretEnc,
       blogMediaBaseUrl: cleanBlogMediaBaseUrl,
+      blogDeployHookUrl: cleanBlogDeployHookUrl,
       gallerySectionLabel: normalizeGallerySectionLabel(data.gallerySectionLabel),
       updatedAt: new Date(),
     })

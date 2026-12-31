@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { dispatchCrmActivityWebhook } from "../../../../lib/crm-webhook";
 import {
   findGalleryBySlug,
   normalizeEmail,
@@ -158,6 +159,19 @@ export const POST: APIRoute = async (context) => {
     sessionToken,
     context.url.protocol === "https:",
   );
+
+  await dispatchCrmActivityWebhook({
+    studio: gallery.studio,
+    env,
+    event: "gallery.visitor_accessed",
+    gallery,
+    visitor: {
+      id: visitorId,
+      email: visitorEmail,
+      name: visitorName,
+      role: effectiveRole,
+    },
+  });
 
   if (jsonMode) {
     return Response.json({

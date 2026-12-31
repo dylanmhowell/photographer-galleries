@@ -25,7 +25,11 @@ export type AppEnv = AppBrandEnv & {
   EMAIL_REPLY_TO?: string;
   /** Optional default photographer-crm integration env overrides. */
   CRM_WEBHOOK_URL?: string;
+  CRM_ACTIVITY_WEBHOOK_URL?: string;
   CRM_WEBHOOK_SECRET?: string;
+  CRM_INBOUND_WEBHOOK_SECRET?: string;
+  /** Optional static-site deploy hook URL triggered on story publish/update/delete. */
+  BLOG_DEPLOY_HOOK_URL?: string;
   CRON_SECRET?: string;
   RENEWAL_WEBHOOK_SECRET?: string;
   /**
@@ -201,7 +205,10 @@ export function readEnv(
       merged.EMAIL_FROM ?? "Photographer Galleries <onboarding@resend.dev>",
     EMAIL_REPLY_TO: merged.EMAIL_REPLY_TO,
     CRM_WEBHOOK_URL: merged.CRM_WEBHOOK_URL,
+    CRM_ACTIVITY_WEBHOOK_URL: merged.CRM_ACTIVITY_WEBHOOK_URL,
     CRM_WEBHOOK_SECRET: merged.CRM_WEBHOOK_SECRET,
+    CRM_INBOUND_WEBHOOK_SECRET: merged.CRM_INBOUND_WEBHOOK_SECRET,
+    BLOG_DEPLOY_HOOK_URL: merged.BLOG_DEPLOY_HOOK_URL,
     CRON_SECRET: merged.CRON_SECRET,
     RENEWAL_WEBHOOK_SECRET: merged.RENEWAL_WEBHOOK_SECRET,
     LOCAL_DEV_BYPASS_AUTH: merged.LOCAL_DEV_BYPASS_AUTH,

@@ -17,8 +17,16 @@ const ERRORS: Record<string, string> = {
   invalid_settings: "Please check your studio settings and try again.",
   invalid_logo_url: "Studio logo URL must be a valid public https:// URL.",
   invalid_webhook_url: "CRM webhook URL must be a valid public https:// URL.",
+  invalid_activity_webhook_url:
+    "CRM activity webhook URL must be a valid public https:// URL.",
   invalid_blog_media_url:
     "Default blog media base URL must be a valid public https:// URL.",
+  invalid_deploy_hook_url:
+    "Website deploy hook URL must be a valid public https:// URL.",
+  deploy_hook_not_configured:
+    "Configure a website deploy hook URL in Studio & Branding first.",
+  deploy_hook_failed:
+    "Could not trigger the website deploy hook. Check the URL in Settings and try again.",
   invalid_timezone: "Please choose a valid IANA timezone (e.g. America/Denver).",
   invalid_gallery: "Please check the gallery fields and try again.",
   gallery_not_found: "Gallery not found.",
@@ -71,6 +79,7 @@ const NOTICES: Record<string, string> = {
   story_created: "Blog story draft created. Pick photos from the gallery drawer to auto-build your layout.",
   story_saved: "Blog story saved.",
   story_deleted: "Blog story deleted.",
+  site_rebuild_triggered: "Website rebuild deploy hook triggered.",
 };
 
 export function resolveError(code: string | null): string | null {
