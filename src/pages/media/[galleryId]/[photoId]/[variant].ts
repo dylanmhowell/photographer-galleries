@@ -13,7 +13,9 @@ import {
 import { recordVisitorDownload } from "../../../../lib/gallery-download";
 import {
   canAccessGalleryMedia,
+  computeGalleryCredentialVersions,
   gallerySessionCookieName,
+  validateGallerySessionForPolicy,
   verifyGallerySessionToken,
 } from "../../../../lib/gallery-session";
 import { etagMatches, formatStrongEtag } from "../../../../lib/http-etag";
@@ -90,22 +92,27 @@ async function handleMediaRequest(
           requireGuestEmail: true,
           allowWebDownload: true,
           allowFullResDownload: true,
+          clientAccessTokenHash: true,
+          galleryPasswordHash: true,
           downloadPinHash: true,
         },
       });
       if (!gallery) return null;
 
-      const photoRows = await db
-        .select({
-          id: photos.id,
-          r2KeyPrefix: photos.r2KeyPrefix,
-          mimeType: photos.mimeType,
-          filename: photos.filename,
-          hiddenByPhotographer: photos.hiddenByPhotographer,
-          hiddenByClient: photos.hiddenByClient,
-        })
-        .from(photos)
-        .where(eq(photos.galleryId, gallery.id));
+      const [photoRows, versions] = await Promise.all([
+        db
+          .select({
+            id: photos.id,
+            r2KeyPrefix: photos.r2KeyPrefix,
+            mimeType: photos.mimeType,
+            filename: photos.filename,
+            hiddenByPhotographer: photos.hiddenByPhotographer,
+            hiddenByClient: photos.hiddenByClient,
+          })
+          .from(photos)
+          .where(eq(photos.galleryId, gallery.id)),
+        computeGalleryCredentialVersions(gallery, env.GALLERY_SESSION_SECRET),
+      ]);
 
       const photosById: Record<string, CachedPhotoMediaMeta> = {};
       for (const row of photoRows) {
@@ -122,6 +129,7 @@ async function handleMediaRequest(
           allowWebDownload: gallery.allowWebDownload,
           allowFullResDownload: gallery.allowFullResDownload,
           hasDownloadPin: Boolean(gallery.downloadPinHash),
+          ...versions,
         },
         photosById,
       };
@@ -174,11 +182,12 @@ async function handleMediaRequest(
   const cookieToken = context.cookies.get(
     gallerySessionCookieName(policy.id),
   )?.value;
-  const session = await verifyGallerySessionToken(
+  const rawSession = await verifyGallerySessionToken(
     cookieToken,
     policy.id,
     env.GALLERY_SESSION_SECRET,
   );
+  const session = validateGallerySessionForPolicy(rawSession, policy);
 
   const allowed = previewAsClient
     ? policy.status !== "archived"
@@ -279,8 +288,7 @@ async function handleMediaRequest(
   const headers = new Headers();
   headers.set(
     "Content-Type",
-    object.httpMetadata?.contentType ||
-      photoVariantContentType(rawVariant, photo.mimeType),
+    photoVariantContentType(rawVariant, photo.mimeType),
   );
   headers.set("Content-Length", String(object.size));
   headers.set("Cache-Control", cacheControl);

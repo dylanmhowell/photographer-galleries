@@ -8,6 +8,7 @@ import {
 } from "../../../lib/archival";
 import { invalidateGalleryMediaCache } from "../../../lib/media-cache";
 import { getAppContext } from "../../../lib/request";
+import { checkEdgeRateLimit, getClientIp } from "../../../lib/security";
 
 /**
  * Inbound gallery renewal webhook (e.g. triggered by `photographer-crm` or billing automation).
@@ -19,6 +20,26 @@ import { getAppContext } from "../../../lib/request";
  */
 export const POST: APIRoute = async (context) => {
   const { db, env, kv } = await getAppContext(context);
+
+  const ip = getClientIp(context.request);
+  const rate = await checkEdgeRateLimit(
+    kv,
+    `webhook:renewal:${ip}`,
+    60,
+    15 * 60_000,
+  );
+  if (!rate.allowed) {
+    return Response.json(
+      { ok: false, error: "rate_limited" },
+      {
+        status: 429,
+        headers: {
+          "Cache-Control": "no-store",
+          "Retry-After": String(rate.retryAfterSeconds),
+        },
+      },
+    );
+  }
 
   const auth = await verifyBearerSecret(
     context.request,

@@ -37,9 +37,18 @@ export const POST: APIRoute = async (context) => {
   const form = await context.request.formData();
   const action = String(form.get("action") ?? "");
   const returnTo = String(form.get("returnTo") ?? "").trim();
-  const redirectTarget = returnTo.startsWith(`/app/galleries/${gallery.id}`)
-    ? returnTo
-    : `/app/galleries/${gallery.id}`;
+  const basePath = `/app/galleries/${gallery.id}`;
+  let redirectTarget = basePath;
+  if (returnTo.startsWith(basePath)) {
+    try {
+      const candidate = new URL(returnTo, "http://local");
+      if (candidate.pathname === basePath) {
+        redirectTarget = `${candidate.pathname}${candidate.search}`;
+      }
+    } catch {
+      // Fall back to basePath
+    }
+  }
 
   if (action === "set_cover") {
     await db
