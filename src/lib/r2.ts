@@ -83,6 +83,10 @@ export function hasPresignedR2Config(
   );
 }
 
+function compareAsciiCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function encodeRfc3986(value: string): string {
   return encodeURIComponent(value).replace(
     /[!'()*]/g,
@@ -212,11 +216,13 @@ export async function createR2PresignedGetUrl(opts: {
   if (opts.responseCacheControl) {
     queryParams.push(["response-cache-control", opts.responseCacheControl]);
   }
-  queryParams.sort(([a], [b]) => a.localeCompare(b));
+  const encodedParams: [string, string][] = queryParams
+    .map(([k, v]): [string, string] => [encodeRfc3986(k), encodeRfc3986(v)])
+    .sort(([ka, va], [kb, vb]) =>
+      compareAsciiCodePoint(ka, kb) || compareAsciiCodePoint(va, vb),
+    );
 
-  const canonicalQuery = queryParams
-    .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
-    .join("&");
+  const canonicalQuery = encodedParams.map(([k, v]) => `${k}=${v}`).join("&");
 
   const canonicalHeaders = `host:${host}\n`;
   const canonicalRequest = [
@@ -336,11 +342,13 @@ export async function createR2PresignedPutUrl(opts: {
     ["X-Amz-Expires", String(expires)],
     ["X-Amz-SignedHeaders", "content-type;host"],
   ];
-  queryParams.sort(([a], [b]) => a.localeCompare(b));
+  const encodedParams: [string, string][] = queryParams
+    .map(([k, v]): [string, string] => [encodeRfc3986(k), encodeRfc3986(v)])
+    .sort(([ka, va], [kb, vb]) =>
+      compareAsciiCodePoint(ka, kb) || compareAsciiCodePoint(va, vb),
+    );
 
-  const canonicalQuery = queryParams
-    .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
-    .join("&");
+  const canonicalQuery = encodedParams.map(([k, v]) => `${k}=${v}`).join("&");
 
   const canonicalHeaders = `content-type:${opts.contentType}\nhost:${host}\n`;
   const canonicalRequest = [
@@ -443,7 +451,7 @@ export async function createR2CopyStorageClassRequest(opts: {
     ["x-amz-metadata-directive", "COPY"],
     ["x-amz-storage-class", opts.storageClass],
   ];
-  signedHeaderPairs.sort(([a], [b]) => a.localeCompare(b));
+  signedHeaderPairs.sort(([a], [b]) => compareAsciiCodePoint(a, b));
 
   const canonicalHeaders = signedHeaderPairs
     .map(([k, v]) => `${k}:${v}\n`)
