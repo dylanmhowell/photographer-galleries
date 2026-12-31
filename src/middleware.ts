@@ -1,4 +1,5 @@
 import { defineMiddleware } from "astro:middleware";
+import { extractPreviewGuestCookieNames } from "./lib/gallery-access";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -61,6 +62,29 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (STATE_CHANGING_METHODS.has(request.method.toUpperCase()) && !exemptCsrf) {
     if (!isSameOrigin(request, url)) {
       return new Response("Forbidden (invalid origin)", { status: 403 });
+    }
+  }
+
+  // Returning to any studio admin page (`/app` or `/app/...`) exits lingering
+  // gallery preview cookies so private gallery thumbnails never break with 401.
+  const method = request.method.toUpperCase();
+  if (
+    (method === "GET" || method === "HEAD") &&
+    (pathname === "/app" || pathname.startsWith("/app/"))
+  ) {
+    const previewCookies = extractPreviewGuestCookieNames(
+      request.headers.get("cookie"),
+    );
+    if (previewCookies.length > 0) {
+      const isHttps = url.protocol === "https:";
+      for (const cookieName of previewCookies) {
+        context.cookies.delete(cookieName, {
+          path: "/",
+          httpOnly: true,
+          secure: isHttps,
+          sameSite: "lax",
+        });
+      }
     }
   }
 

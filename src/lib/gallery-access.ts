@@ -172,8 +172,11 @@ export function clientPreAuthCookieName(galleryId: string): string {
 
 export type GalleryPreviewMode = "guest" | "client" | null;
 
+export const PREVIEW_GUEST_COOKIE_PREFIX = "pg_preview_guest_";
+const PREVIEW_GUEST_COOKIE_NAME_RE = /^pg_preview_guest_[a-zA-Z0-9_-]{1,64}$/;
+
 export function previewGuestCookieName(galleryId: string): string {
-  return `pg_preview_guest_${galleryId}`;
+  return `${PREVIEW_GUEST_COOKIE_PREFIX}${galleryId}`;
 }
 
 export function parseGalleryPreviewMode(
@@ -183,6 +186,79 @@ export function parseGalleryPreviewMode(
   if (value === "1" || value === "guest") return "guest";
   if (value === "client") return "client";
   return null;
+}
+
+/**
+ * Extract valid gallery preview-mode cookie names from a raw `Cookie` header
+ * so studio `/app` routes can clear any lingering preview cookies automatically.
+ */
+export function extractPreviewGuestCookieNames(
+  cookieHeader: string | null | undefined,
+): string[] {
+  if (!cookieHeader) return [];
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const part of cookieHeader.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = part.slice(0, eqIdx).trim();
+    if (
+      name.startsWith(PREVIEW_GUEST_COOKIE_PREFIX) &&
+      PREVIEW_GUEST_COOKIE_NAME_RE.test(name) &&
+      !seen.has(name)
+    ) {
+      seen.add(name);
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+/**
+ * Returns true when a request's `Referer` is a same-origin studio admin page
+ * (`/app` or `/app/...`). Used so photographer dashboard/editor thumbnails
+ * are never downgraded by a lingering gallery preview cookie.
+ */
+export function isAdminAppReferer(
+  refererHeader: string | null | undefined,
+  expectedOrigin: string,
+): boolean {
+  if (!refererHeader || !expectedOrigin) return false;
+  try {
+    const refUrl = new URL(refererHeader);
+    if (refUrl.origin !== expectedOrigin) return false;
+    return refUrl.pathname === "/app" || refUrl.pathname.startsWith("/app/");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the effective gallery preview mode for a `/media/...` request.
+ * Studio admin pages (`/app`, `/app/...`) never downgrade an authenticated studio
+ * owner into preview mode, even if a preview cookie is still present (e.g. from
+ * browser back-button bfcache or a preview open in another tab).
+ */
+export function resolveEffectiveMediaPreviewMode(opts: {
+  isStudioOwner: boolean;
+  rawPreviewCookie: string | null | undefined;
+  refererHeader: string | null | undefined;
+  requestOrigin: string;
+}): {
+  previewMode: GalleryPreviewMode;
+  bypassedPreviewForAdminApp: boolean;
+} {
+  if (!opts.isStudioOwner) {
+    return { previewMode: null, bypassedPreviewForAdminApp: false };
+  }
+  const parsed = parseGalleryPreviewMode(opts.rawPreviewCookie);
+  if (!parsed) {
+    return { previewMode: null, bypassedPreviewForAdminApp: false };
+  }
+  if (isAdminAppReferer(opts.refererHeader, opts.requestOrigin)) {
+    return { previewMode: null, bypassedPreviewForAdminApp: true };
+  }
+  return { previewMode: parsed, bypassedPreviewForAdminApp: false };
 }
 
 async function signPreAuth(payloadB64: string, secret: string): Promise<string> {

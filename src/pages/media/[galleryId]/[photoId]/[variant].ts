@@ -8,8 +8,8 @@ import {
 import { hasAuthSessionCookie } from "../../../../lib/auth";
 import { runInBackground } from "../../../../lib/background";
 import {
-  parseGalleryPreviewMode,
   previewGuestCookieName,
+  resolveEffectiveMediaPreviewMode,
 } from "../../../../lib/gallery-access";
 import { recordVisitorDownload } from "../../../../lib/gallery-download";
 import {
@@ -171,12 +171,19 @@ async function handleMediaRequest(
     }
   }
 
-  // During guest or client preview, the owning photographer sees the gallery as that role.
-  const previewMode = isStudioOwner
-    ? parseGalleryPreviewMode(
-        context.cookies.get(previewGuestCookieName(policy.id))?.value,
-      )
-    : null;
+  // During guest or client preview on `/g/<slug>`, the owning photographer sees
+  // the gallery as that role. Never downgrade requests originating from `/app`
+  // studio pages so dashboard/editor thumbnails don't break if preview mode is
+  // still active in another tab or after browser back navigation.
+  const { previewMode, bypassedPreviewForAdminApp } =
+    resolveEffectiveMediaPreviewMode({
+      isStudioOwner,
+      rawPreviewCookie: context.cookies.get(
+        previewGuestCookieName(policy.id),
+      )?.value,
+      refererHeader: context.request.headers.get("referer"),
+      requestOrigin: context.url.origin,
+    });
   const previewAsClient = previewMode === "client";
   isAdmin = isStudioOwner && previewMode === null;
 
@@ -243,12 +250,14 @@ async function handleMediaRequest(
   }
 
   const objectKey = photoObjectKey(photo.r2KeyPrefix, rawVariant);
-  const cacheControl = buildPrivateMediaCacheControl({
-    privacyMode: policy.privacyMode,
-    requireGuestEmail: policy.requireGuestEmail,
-    isDownload,
-    variant: rawVariant,
-  });
+  const cacheControl = bypassedPreviewForAdminApp
+    ? "private, no-store"
+    : buildPrivateMediaCacheControl({
+        privacyMode: policy.privacyMode,
+        requireGuestEmail: policy.requireGuestEmail,
+        isDownload,
+        variant: rawVariant,
+      });
   const ifNoneMatch = !isDownload
     ? context.request.headers.get("if-none-match")
     : null;
