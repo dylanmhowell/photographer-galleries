@@ -777,8 +777,7 @@
 }
 
 @media (hover: hover) {
-  [data-clean-mode="1"]
-    [data-photo-card]:not(:hover, :focus-within, [data-selected="1"])
+  [data-photo-card]:not(:hover, :focus-within, [data-selected="1"])
     [data-photo-checkbox-label] {
     opacity: 0;
   }
