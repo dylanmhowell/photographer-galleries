@@ -30,6 +30,24 @@ export const storageClassEnum = pgEnum("storage_class", [
 
 export const visitorRoleEnum = pgEnum("visitor_role", ["client", "guest"]);
 
+export const analyticsEventTypeEnum = pgEnum("analytics_event_type", [
+  "gallery_view",
+  "photo_view",
+  "photo_download",
+  "zip_download",
+  "favorite_add",
+  "favorite_remove",
+]);
+
+export type AnalyticsEventMetadata = {
+  listId?: string;
+  listName?: string;
+  scopeLabel?: string;
+  partNumber?: number;
+  totalParts?: number;
+  photoIds?: string[];
+};
+
 export type GalleryTheme = "light" | "dark";
 
 export type BlogStoryRowLayout =
@@ -390,11 +408,62 @@ export const blogStories = pgTable(
   ],
 );
 
+export const galleryAnalyticsEvents = pgTable(
+  "gallery_analytics_events",
+  {
+    id: text("id").primaryKey(),
+    studioId: text("studio_id")
+      .notNull()
+      .references(() => studios.id, { onDelete: "cascade" }),
+    galleryId: text("gallery_id")
+      .notNull()
+      .references(() => galleries.id, { onDelete: "cascade" }),
+    photoId: text("photo_id").references(() => photos.id, {
+      onDelete: "set null",
+    }),
+    visitorId: text("visitor_id").references(() => galleryVisitors.id, {
+      onDelete: "set null",
+    }),
+    /** "client" for authenticated primary client; "guest" for non-client & anonymous visitors */
+    actorRole: visitorRoleEnum("actor_role").notNull().default("guest"),
+    eventType: analyticsEventTypeEnum("event_type").notNull(),
+    /** Privacy-safe HMAC fingerprint for deduplicating anonymous non-client sessions */
+    sessionKey: text("session_key"),
+    /** Download size ("web" | "full") for photo_download and zip_download */
+    downloadSize: text("download_size"),
+    /** Download scope ("single" | "gallery" | "scene" | "favorites" | "selection") */
+    downloadScope: text("download_scope"),
+    /** Photo count included in a download (1 for single photo, N for ZIP archive part) */
+    photoCount: integer("photo_count").notNull().default(1),
+    /** Optional structured details (listName, scopeLabel, partNumber, totalParts, photoIds) */
+    metadata: jsonb("metadata").$type<AnalyticsEventMetadata | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("analytics_events_studio_created_idx").on(t.studioId, t.createdAt),
+    index("analytics_events_gallery_created_idx").on(t.galleryId, t.createdAt),
+    index("analytics_events_gallery_type_role_idx").on(
+      t.galleryId,
+      t.eventType,
+      t.actorRole,
+    ),
+    index("analytics_events_gallery_photo_idx").on(t.galleryId, t.photoId),
+    index("analytics_events_gallery_session_idx").on(
+      t.galleryId,
+      t.sessionKey,
+      t.createdAt,
+    ),
+  ],
+);
+
 // --- Relations ---
 
 export const studiosRelations = relations(studios, ({ many }) => ({
   galleries: many(galleries),
   blogStories: many(blogStories),
+  analyticsEvents: many(galleryAnalyticsEvents),
 }));
 
 export const galleriesRelations = relations(galleries, ({ one, many }) => ({
@@ -407,6 +476,7 @@ export const galleriesRelations = relations(galleries, ({ one, many }) => ({
   visitors: many(galleryVisitors),
   favoriteLists: many(favoriteLists),
   blogStories: many(blogStories),
+  analyticsEvents: many(galleryAnalyticsEvents),
 }));
 
 export const scenesRelations = relations(scenes, ({ one, many }) => ({
@@ -427,6 +497,7 @@ export const photosRelations = relations(photos, ({ one, many }) => ({
     references: [scenes.id],
   }),
   favoriteItems: many(favoriteItems),
+  analyticsEvents: many(galleryAnalyticsEvents),
 }));
 
 export const galleryVisitorsRelations = relations(
@@ -437,6 +508,7 @@ export const galleryVisitorsRelations = relations(
       references: [galleries.id],
     }),
     favoriteLists: many(favoriteLists),
+    analyticsEvents: many(galleryAnalyticsEvents),
   }),
 );
 
@@ -481,6 +553,28 @@ export const blogStoriesRelations = relations(blogStories, ({ one }) => ({
   }),
 }));
 
+export const galleryAnalyticsEventsRelations = relations(
+  galleryAnalyticsEvents,
+  ({ one }) => ({
+    studio: one(studios, {
+      fields: [galleryAnalyticsEvents.studioId],
+      references: [studios.id],
+    }),
+    gallery: one(galleries, {
+      fields: [galleryAnalyticsEvents.galleryId],
+      references: [galleries.id],
+    }),
+    photo: one(photos, {
+      fields: [galleryAnalyticsEvents.photoId],
+      references: [photos.id],
+    }),
+    visitor: one(galleryVisitors, {
+      fields: [galleryAnalyticsEvents.visitorId],
+      references: [galleryVisitors.id],
+    }),
+  }),
+);
+
 export type Studio = typeof studios.$inferSelect;
 export type Gallery = typeof galleries.$inferSelect;
 export type GalleryStatus = Gallery["status"];
@@ -490,3 +584,5 @@ export type Photo = typeof photos.$inferSelect;
 export type GalleryVisitor = typeof galleryVisitors.$inferSelect;
 export type FavoriteList = typeof favoriteLists.$inferSelect;
 export type BlogStory = typeof blogStories.$inferSelect;
+export type GalleryAnalyticsEvent = typeof galleryAnalyticsEvents.$inferSelect;
+export type AnalyticsEventType = GalleryAnalyticsEvent["eventType"];

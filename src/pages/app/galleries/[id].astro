@@ -318,6 +318,13 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
 
     <div class="flex flex-wrap items-center gap-2">
       <a
+        href={`/app/analytics/${gallery.id}`}
+        class="btn btn-secondary text-sm"
+      >
+        <Icon name="bar-chart" class="size-4" />
+        Analytics
+      </a>
+      <a
         href={`/g/${encodeURIComponent(gallery.slug)}`}
         target="_blank"
         rel="noopener noreferrer"
@@ -1367,6 +1374,13 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
           Track client &amp; guest visits, named favorite selects, and copy Lightroom filter strings in one click.
         </p>
       </div>
+      <a
+        href={`/app/analytics/${gallery.id}`}
+        class="btn btn-secondary py-1.5 text-xs"
+      >
+        <Icon name="bar-chart" class="size-3.5" />
+        View photo-by-photo analytics
+      </a>
     </div>
 
     <dl class="stat-strip mt-4">
