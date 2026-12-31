@@ -570,6 +570,19 @@ test("createR2PresignedGetUrl signs deterministic SigV4 GET URLs with optional r
     "private, max-age=3600, immutable",
   );
   assert.match(parsed.searchParams.get("X-Amz-Signature") ?? "", /^[0-9a-f]{64}$/);
+
+  // AWS SigV4 requires strict ASCII code-point order (uppercase `X-Amz-*` before lowercase `response-*`).
+  // Sorting with String#localeCompare puts `response-*` before `X-Amz-*` and causes R2 403 SignatureDoesNotMatch.
+  const keys = Array.from(parsed.searchParams.keys());
+  assert.deepEqual(keys, [
+    "X-Amz-Algorithm",
+    "X-Amz-Credential",
+    "X-Amz-Date",
+    "X-Amz-Expires",
+    "X-Amz-SignedHeaders",
+    "response-cache-control",
+    "X-Amz-Signature",
+  ]);
 });
 
 test("buildPhotoMediaUrls uses presigned R2 GET for standard/password and keeps private or unconfigured proxied", async () => {
