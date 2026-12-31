@@ -22,7 +22,7 @@ Designed to run standalone or pair seamlessly with [photographer-crm](https://gi
 | **Password Protected** | Link + shared gallery password (PBKDF2 hashed) + optional separate Download PIN | Families, minors, corporate, VIP weddings |
 | **Private / Client-Only** | Guests disabled completely; requires private Client Link (+ optional passcode) or 6-digit email OTP (`private, no-store` cache headers) | Boudoir, intimate, strictly private sessions |
 
-All client photos live in a **private Cloudflare R2 bucket** (no public bucket URL). Gallery images are streamed through `/media/<galleryId>/<photoId>/<variant>` only after verifying Admin ownership or a valid signed session cookie.
+All client photos live in a **private Cloudflare R2 bucket** (no public bucket URL). When R2 S3 credentials are configured, `standard` and `password` galleries mint time-bucketed presigned R2 `GET` URLs after verifying gallery access — serving thumbnails and lightbox images directly from R2 with **zero Worker requests per photo**. `private` (client-only) galleries and setups without S3 credentials stream images through `/media/<galleryId>/<photoId>/<variant>` after verifying Admin ownership or a valid signed session cookie.
 
 ### 3. Instant Streaming ZIP Downloads
 
@@ -65,6 +65,8 @@ All client photos live in a **private Cloudflare R2 bucket** (no public bucket U
 
 - Node.js `>= 22.23.4`
 - A [Cloudflare](https://dash.cloudflare.com/) account with Workers & R2 enabled (`npx cf login`)
+  - **Recommended:** **Cloudflare Workers Paid ($5/month)** — unlocks 10M requests/month and 10,000 subrequests/invocation so full-gallery streaming ZIP downloads and automated R2 `STANDARD_IA` archival transitions work without artificial part limits.
+  - **Staying on Workers Free:** Configure R2 S3 API keys below (so gallery browsing uses direct presigned R2 `GET` URLs with 0 Worker requests per photo), set `MAX_ZIP_PHOTOS_PER_PART=40` in `.env.local` to stay under the Free 50-subrequest per-invocation cap on ZIP downloads, and use a native R2 bucket Lifecycle Rule for Infrequent Access archival.
 - A [Neon](https://neon.tech/) account (`npx neon auth`)
 - *(Optional)* A [Resend](https://resend.com/) account with a verified sending domain for OTP, delivery, and expiry reminder emails
 
@@ -95,22 +97,23 @@ npx cf r2 bucket create photographer-galleries
 
 Leave **Public Development URL / Custom Domain** disabled — client photos are served privately through the Worker.
 
-#### Optional: R2 S3 API keys (recommended for direct browser uploads, CLI uploads & Infrequent Access archival)
+#### Recommended: R2 S3 API keys (direct presigned media delivery, browser/CLI uploads & Infrequent Access archival)
 
-Browser uploads work out of the box via the Worker's built-in R2 binding fallback, but configuring an R2 S3 API token unlocks:
-- Direct browser-to-R2 presigned `PUT` uploads (bypassing Worker request-size limits for large RAW-derived JPEGs)
-- Local CLI batch uploads via `scripts/upload-gallery.mjs`
-- Automated `STANDARD` ↔ `STANDARD_IA` storage-class transitions during archival & renewal
+Browser uploads and `/media/` serving work out of the box via the Worker's built-in R2 binding fallback, but configuring an R2 S3 API token unlocks:
+- **Direct browser-to-R2 presigned `GET` URLs** for `standard` and `password` galleries (time-bucketed hourly for browser caching; cuts Worker requests by ~95% while keeping the bucket private and keeping `private` galleries cookie-proxied)
+- **Direct browser-to-R2 presigned `PUT` uploads** (bypassing Worker request-size limits for large RAW-derived JPEGs)
+- **Local CLI batch uploads** via `scripts/upload-gallery.mjs`
+- **Automated `STANDARD` ↔ `STANDARD_IA` storage-class transitions** during archival & renewal
 
 1. In the Cloudflare dashboard, go to **R2 → Manage R2 API Tokens → Create API Token** with **Object Read & Write** scoped to your `photographer-galleries` bucket.
 2. Add `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` to `.env.local`.
-3. Add a CORS policy on the R2 bucket so browser presigned `PUT` requests succeed from your gallery domain:
+3. Add a CORS policy on the R2 bucket so browser presigned requests succeed from your gallery domain:
 
 ```json
 [
   {
     "AllowedOrigins": ["https://galleries.yourdomain.com", "http://localhost:4321"],
-    "AllowedMethods": ["PUT", "HEAD"],
+    "AllowedMethods": ["GET", "PUT", "HEAD"],
     "AllowedHeaders": ["Content-Type"],
     "MaxAgeSeconds": 3600
   }

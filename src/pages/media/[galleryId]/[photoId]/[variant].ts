@@ -6,6 +6,7 @@ import {
   recordPhotoDownloadEvent,
 } from "../../../../lib/analytics";
 import { hasAuthSessionCookie } from "../../../../lib/auth";
+import { runInBackground } from "../../../../lib/background";
 import {
   parseGalleryPreviewMode,
   previewGuestCookieName,
@@ -306,26 +307,29 @@ async function handleMediaRequest(
   }
 
   if (isDownload) {
-    if (session?.vid && !isStudioOwner) {
-      await recordVisitorDownload(db, policy.id, session.vid);
-    }
-    if (!isStudioOwner && policy.status === "active") {
-      const sessionKey = await computeAnalyticsSessionKey({
-        galleryId: policy.id,
-        ip,
-        userAgent: context.request.headers.get("user-agent"),
-        secret: env.GALLERY_SESSION_SECRET,
-      });
-      await recordPhotoDownloadEvent(db, {
-        studioId: policy.studioId,
-        galleryId: policy.id,
-        photoId: photo.id,
-        visitorId: session?.vid ?? null,
-        actorRole: session?.role === "client" ? "client" : "guest",
-        sessionKey,
-        downloadSize: rawVariant === "full" ? "full" : "web",
-      });
-    }
+    const userAgent = context.request.headers.get("user-agent");
+    runInBackground(async () => {
+      if (session?.vid && !isStudioOwner) {
+        await recordVisitorDownload(db, policy.id, session.vid);
+      }
+      if (!isStudioOwner && policy.status === "active") {
+        const sessionKey = await computeAnalyticsSessionKey({
+          galleryId: policy.id,
+          ip,
+          userAgent,
+          secret: env.GALLERY_SESSION_SECRET,
+        });
+        await recordPhotoDownloadEvent(db, {
+          studioId: policy.studioId,
+          galleryId: policy.id,
+          photoId: photo.id,
+          visitorId: session?.vid ?? null,
+          actorRole: session?.role === "client" ? "client" : "guest",
+          sessionKey,
+          downloadSize: rawVariant === "full" ? "full" : "web",
+        });
+      }
+    }, "media-download-analytics");
     const safeFilename = photo.filename.replace(/["\\\r\n]/g, "_");
     headers.set(
       "Content-Disposition",

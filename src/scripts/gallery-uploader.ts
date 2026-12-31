@@ -39,8 +39,8 @@ type PreparedPhoto = {
 
 const THUMB_MAX_EDGE = 600;
 const WEB_MAX_EDGE = 2048;
-const INIT_BATCH_SIZE = 20;
-const UPLOAD_CONCURRENCY = 3;
+const INIT_BATCH_SIZE = 50;
+const UPLOAD_CONCURRENCY = 4;
 
 function isSupportedImage(file: File): boolean {
   return isSupportedUploadImage(file);
@@ -82,7 +82,7 @@ async function encodeScaledCanvas(
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-async function preparePhotoVariants(file: File): Promise<PreparedPhoto> {
+async function preparePhotoVariantsOnMainThread(file: File): Promise<PreparedPhoto> {
   const heic = isHeicFile(file);
   const fullBuffer = await file.arrayBuffer();
   let bitmap: ImageBitmap;
@@ -130,16 +130,131 @@ async function preparePhotoVariants(file: File): Promise<PreparedPhoto> {
   }
 }
 
+class ImagePrepWorkerPool {
+  private workers: Worker[] = [];
+  private idle: Worker[] = [];
+  private queue: Array<{
+    file: File;
+    resolve: (value: PreparedPhoto) => void;
+    reject: (reason?: unknown) => void;
+  }> = [];
+  private nextId = 1;
+  private disabled = false;
+
+  constructor(size: number) {
+    if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") {
+      this.disabled = true;
+      return;
+    }
+    try {
+      for (let i = 0; i < size; i += 1) {
+        const w = new Worker(new URL("./upload-worker.ts", import.meta.url), {
+          type: "module",
+        });
+        this.workers.push(w);
+        this.idle.push(w);
+      }
+    } catch {
+      this.terminate();
+      this.disabled = true;
+    }
+  }
+
+  prepare(file: File): Promise<PreparedPhoto> {
+    if (this.disabled || this.workers.length === 0) {
+      return preparePhotoVariantsOnMainThread(file);
+    }
+    return new Promise<PreparedPhoto>((resolve, reject) => {
+      this.queue.push({ file, resolve, reject });
+      this.drain();
+    });
+  }
+
+  private drain(): void {
+    while (this.idle.length > 0 && this.queue.length > 0) {
+      const worker = this.idle.pop()!;
+      const job = this.queue.shift()!;
+      const id = this.nextId++;
+
+      const cleanup = () => {
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+      };
+
+      const onMessage = (event: MessageEvent) => {
+        const data = event.data as
+          | {
+              id: number;
+              ok: true;
+              result: {
+                filename: string;
+                mimeType: string | null;
+                width: number;
+                height: number;
+                thumbBuffer: ArrayBuffer;
+                webBuffer: ArrayBuffer;
+                webCrc32: string;
+                fullBuffer: ArrayBuffer;
+                fullCrc32: string;
+                takenAt: string | null;
+              };
+            }
+          | { id: number; ok: false; error: string };
+        if (!data || data.id !== id) return;
+        cleanup();
+        this.idle.push(worker);
+        if (data.ok) {
+          job.resolve({
+            filename: data.result.filename,
+            mimeType: data.result.mimeType,
+            width: data.result.width,
+            height: data.result.height,
+            thumbBytes: new Uint8Array(data.result.thumbBuffer),
+            webBytes: new Uint8Array(data.result.webBuffer),
+            webCrc32: data.result.webCrc32,
+            fullBytes: new Uint8Array(data.result.fullBuffer),
+            fullCrc32: data.result.fullCrc32,
+            takenAt: data.result.takenAt,
+          });
+        } else {
+          job.reject(new Error(data.error));
+        }
+        this.drain();
+      };
+
+      const onError = () => {
+        cleanup();
+        this.disabled = true;
+        // Fallback transparently to main thread if worker execution is blocked.
+        preparePhotoVariantsOnMainThread(job.file).then(job.resolve, job.reject);
+      };
+
+      worker.addEventListener("message", onMessage);
+      worker.addEventListener("error", onError);
+      worker.postMessage({ id, file: job.file });
+    }
+  }
+
+  terminate(): void {
+    for (const worker of this.workers) {
+      worker.terminate();
+    }
+    this.workers = [];
+    this.idle = [];
+    this.queue = [];
+  }
+}
+
 async function putObject(
   target: { url: string; contentType: string },
   bytes: Uint8Array,
 ): Promise<void> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
+  // Pass the Uint8Array view directly to Blob (avoids cloning 15-25 MB originals).
+  const body = new Blob([bytes as BlobPart], { type: target.contentType });
   const res = await fetch(target.url, {
     method: "PUT",
     headers: { "Content-Type": target.contentType },
-    body: new Blob([copy], { type: target.contentType }),
+    body,
   });
   if (!res.ok) {
     throw new Error(`Upload failed (HTTP ${res.status})`);
@@ -319,43 +434,68 @@ function initUploader(): void {
 
     setProgress(0, total, `Preparing 0 / ${total} photos…`);
 
+    const workerCount = Math.min(
+      UPLOAD_CONCURRENCY,
+      Math.max(2, (navigator.hardwareConcurrency || 4) - 1),
+      total,
+    );
+    const prepPool = new ImagePrepWorkerPool(workerCount);
+
+    async function requestInitBatch(batch: QueuedFile[]): Promise<UploadInitItem[]> {
+      const initRes = await fetch(
+        `/api/galleries/${encodeURIComponent(galleryId!)}/uploads/init`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            files: batch.map((item) => {
+              const heic = isHeicFile(item.file);
+              return {
+                clientFileId: item.clientFileId,
+                filename: heic
+                  ? replaceHeicExtensionWithJpg(item.file.name)
+                  : item.file.name,
+                mimeType: heic ? "image/jpeg" : item.file.type || null,
+                sceneId: item.folderName ? null : selectedSceneId,
+                folderName: item.folderName,
+              };
+            }),
+          }),
+        },
+      );
+
+      const initData = (await initRes.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        items?: UploadInitItem[];
+      } | null;
+
+      if (!initRes.ok || !initData?.ok || !initData.items) {
+        throw new Error(initData?.error || `Upload init failed (HTTP ${initRes.status})`);
+      }
+
+      return initData.items;
+    }
+
     try {
+      let nextInitPromise: Promise<UploadInitItem[]> | null = null;
       for (let offset = 0; offset < queue.length; offset += INIT_BATCH_SIZE) {
         const batch = queue.slice(offset, offset + INIT_BATCH_SIZE);
-        const initRes = await fetch(
-          `/api/galleries/${encodeURIComponent(galleryId!)}/uploads/init`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              files: batch.map((item) => {
-                const heic = isHeicFile(item.file);
-                return {
-                  clientFileId: item.clientFileId,
-                  filename: heic
-                    ? replaceHeicExtensionWithJpg(item.file.name)
-                    : item.file.name,
-                  mimeType: heic ? "image/jpeg" : item.file.type || null,
-                  sceneId: item.folderName ? null : selectedSceneId,
-                  folderName: item.folderName,
-                };
-              }),
-            }),
-          },
-        );
+        const initItems = nextInitPromise
+          ? await nextInitPromise
+          : await requestInitBatch(batch);
 
-        const initData = (await initRes.json().catch(() => null)) as {
-          ok?: boolean;
-          error?: string;
-          items?: UploadInitItem[];
-        } | null;
-
-        if (!initRes.ok || !initData?.ok || !initData.items) {
-          throw new Error(initData?.error || `Upload init failed (HTTP ${initRes.status})`);
-        }
+        // Prefetch the next batch's presigned PUT URLs while this batch uploads.
+        const nextOffset = offset + INIT_BATCH_SIZE;
+        nextInitPromise =
+          nextOffset < queue.length
+            ? requestInitBatch(queue.slice(nextOffset, nextOffset + INIT_BATCH_SIZE))
+            : null;
+        // Avoid unhandled rejection if current batch throws before awaiting nextInitPromise.
+        nextInitPromise?.catch(() => {});
 
         const itemsByClientId = new Map(
-          initData.items.map((item) => [item.clientFileId, item]),
+          initItems.map((item) => [item.clientFileId, item]),
         );
 
         type UploadedMeta = {
@@ -386,7 +526,7 @@ function initUploader(): void {
             const target = itemsByClientId.get(next.clientFileId);
             if (!target) continue;
             try {
-              const prepared = await preparePhotoVariants(next.file);
+              const prepared = await prepPool.prepare(next.file);
               await Promise.all([
                 putObject(target.targets.thumb, prepared.thumbBytes),
                 putObject(target.targets.web, prepared.webBytes),
@@ -461,6 +601,7 @@ function initUploader(): void {
     } catch (err) {
       showError(err instanceof Error ? err.message : "Upload failed");
     } finally {
+      prepPool.terminate();
       uploading = false;
     }
   }

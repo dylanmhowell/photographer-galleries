@@ -13,10 +13,11 @@ type Props = {
   title: string;
   brand: ResolvedBrand;
   theme: GalleryTheme;
+  preloadImageUrl?: string | null;
 };
 
 const appBrand = await getAppBrand();
-const { title, brand, theme } = Astro.props;
+const { title, brand, theme, preloadImageUrl } = Astro.props;
 const fontsUrl = googleFontsHref(brand);
 const themeColor = theme === "dark" ? "#11100f" : brand.backgroundColor;
 const rootStyle =
@@ -44,6 +45,9 @@ const rootStyle =
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href={fontsUrl} rel="stylesheet" />
+    {preloadImageUrl && (
+      <link rel="preload" as="image" href={preloadImageUrl} fetchpriority="high" />
+    )}
     <title>{title}</title>
   </head>
   <body class="min-h-screen antialiased">

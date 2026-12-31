@@ -2,7 +2,11 @@ import type { APIContext, AstroGlobal } from "astro";
 import { asc, eq, sql } from "drizzle-orm";
 import { createDb, getDatabaseUrl } from "../db";
 import { studios, type Studio } from "../db/schema";
-import { getNeonSessionUser, type AuthUser } from "./auth";
+import {
+  extractAuthCookieMaterial,
+  getNeonSessionUser,
+  type AuthUser,
+} from "./auth";
 import { seedDemoStudioData } from "./demo";
 import {
   isDemoUserEmail,
@@ -12,6 +16,7 @@ import {
   type AppEnv,
 } from "./env";
 import type { MediaCacheKvLike } from "./media-cache";
+import { sha256Hex } from "./security";
 import { ensureStudioForUser } from "./studio";
 
 type Ctx = APIContext | AstroGlobal;
@@ -46,6 +51,40 @@ type CloudflareRuntimeEnv = Partial<AppEnv> & {
 
 let cfEnvPromise: Promise<CloudflareRuntimeEnv> | null = null;
 const verifiedDemoStudios = new Set<string>();
+
+type CachedPhotographerSession = {
+  user: AuthUser;
+  studio: Studio;
+  isDemo: boolean;
+  expiry: number;
+};
+
+const PHOTOGRAPHER_SESSION_CACHE_TTL_MS = 30_000;
+const PHOTOGRAPHER_SESSION_CACHE_MAX = 64;
+const photographerSessionCache = new Map<string, CachedPhotographerSession>();
+
+export async function invalidatePhotographerSessionCache(
+  cookieHeader?: string | null,
+  studioId?: string | null,
+): Promise<void> {
+  if (cookieHeader) {
+    const material = extractAuthCookieMaterial(cookieHeader);
+    if (material) {
+      const key = await sha256Hex(`pg-auth:${material}`);
+      photographerSessionCache.delete(key);
+    }
+  }
+  if (studioId) {
+    for (const [k, entry] of photographerSessionCache) {
+      if (entry.studio.id === studioId) {
+        photographerSessionCache.delete(k);
+      }
+    }
+  }
+  if (!cookieHeader && !studioId) {
+    photographerSessionCache.clear();
+  }
+}
 
 export function getCloudflareRuntimeEnv(): Promise<CloudflareRuntimeEnv> {
   if (!cfEnvPromise) {
@@ -82,7 +121,8 @@ export async function getAppContext(_ctx: Ctx) {
 
 export async function requirePhotographer(ctx: Ctx) {
   const app = await getAppContext(ctx);
-  let user = await getNeonSessionUser(ctx, app.env);
+  const rawCookieHeader = ctx.request.headers.get("cookie");
+  const authCookieMaterial = extractAuthCookieMaterial(rawCookieHeader);
 
   const localDevBypass = isLocalDevAuthBypassActive({
     isDev: Boolean(import.meta.env.DEV),
@@ -90,6 +130,26 @@ export async function requirePhotographer(ctx: Ctx) {
     forwardedHost: ctx.request.headers.get("x-forwarded-host"),
     env: app.env,
   });
+
+  // Fast path: reuse verified in-isolate photographer session for 30s to avoid
+  // hitting Neon Auth + Postgres studio lookup on every admin click/scroll.
+  let authCacheKey: string | null = null;
+  if (authCookieMaterial && !localDevBypass) {
+    authCacheKey = await sha256Hex(`pg-auth:${authCookieMaterial}`);
+    const cached = photographerSessionCache.get(authCacheKey);
+    if (cached && cached.expiry > Date.now()) {
+      if ("locals" in ctx && ctx.locals && typeof ctx.locals === "object") {
+        (ctx.locals as { isDemoSession?: boolean }).isDemoSession = cached.isDemo;
+      }
+      return {
+        ...app,
+        user: cached.user,
+        studio: cached.studio,
+      };
+    }
+  }
+
+  let user = await getNeonSessionUser(ctx, app.env);
 
   if (localDevBypass && (!user || isDemoUserEmail(user.email, app.env))) {
     const preferredEmail = app.env.LOCAL_DEV_BYPASS_EMAIL?.trim() || "";
@@ -163,6 +223,25 @@ export async function requirePhotographer(ctx: Ctx) {
 
   if ("locals" in ctx && ctx.locals && typeof ctx.locals === "object") {
     (ctx.locals as { isDemoSession?: boolean }).isDemoSession = isDemo;
+  }
+
+  if (authCacheKey) {
+    const now = Date.now();
+    if (photographerSessionCache.size >= PHOTOGRAPHER_SESSION_CACHE_MAX) {
+      for (const [k, entry] of photographerSessionCache) {
+        if (entry.expiry <= now) photographerSessionCache.delete(k);
+      }
+      if (photographerSessionCache.size >= PHOTOGRAPHER_SESSION_CACHE_MAX) {
+        const oldest = photographerSessionCache.keys().next().value;
+        if (oldest) photographerSessionCache.delete(oldest);
+      }
+    }
+    photographerSessionCache.set(authCacheKey, {
+      user,
+      studio,
+      isDemo,
+      expiry: now + PHOTOGRAPHER_SESSION_CACHE_TTL_MS,
+    });
   }
 
   return {

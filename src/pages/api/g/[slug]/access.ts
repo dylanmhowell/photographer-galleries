@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { and, eq } from "drizzle-orm";
 import { galleryVisitors } from "../../../../db/schema";
+import { runInBackground } from "../../../../lib/background";
 import { dispatchCrmActivityWebhook } from "../../../../lib/crm-webhook";
 import {
   findGalleryBySlug,
@@ -211,18 +212,22 @@ export const POST: APIRoute = async (context) => {
     context.url.protocol === "https:",
   );
 
-  await dispatchCrmActivityWebhook({
-    studio: gallery.studio,
-    env,
-    event: "gallery.visitor_accessed",
-    gallery,
-    visitor: {
-      id: visitorId,
-      email: visitorEmail,
-      name: visitorName,
-      role: effectiveRole,
-    },
-  });
+  runInBackground(
+    () =>
+      dispatchCrmActivityWebhook({
+        studio: gallery.studio,
+        env,
+        event: "gallery.visitor_accessed",
+        gallery,
+        visitor: {
+          id: visitorId,
+          email: visitorEmail,
+          name: visitorName,
+          role: effectiveRole,
+        },
+      }),
+    "gallery-access-crm-webhook",
+  );
 
   if (jsonMode) {
     return Response.json({

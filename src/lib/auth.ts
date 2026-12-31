@@ -135,6 +135,31 @@ export function hasAuthSessionCookie(cookieHeader: string | null): boolean {
   );
 }
 
+/**
+ * Extract a deterministic fingerprint string containing only Neon Auth / Better Auth
+ * session cookies (ignoring unrelated gallery session/preview cookies).
+ */
+export function extractAuthCookieMaterial(
+  cookieHeader: string | null,
+): string | null {
+  if (!cookieHeader) return null;
+  const pairs: string[] = [];
+  for (const part of cookieHeader.split(";")) {
+    const eqIndex = part.indexOf("=");
+    if (eqIndex === -1) continue;
+    const name = part.slice(0, eqIndex).trim();
+    const value = part.slice(eqIndex + 1).trim();
+    if (!name || !value) continue;
+    if (name === NEON_AUTH_SESSION_DATA_COOKIE_NAME) continue;
+    if (/^(?:__Secure-|__Host-)?(?:neon[-_]?auth|better-auth)/i.test(name)) {
+      pairs.push(`${name}=${value}`);
+    }
+  }
+  if (pairs.length === 0) return null;
+  pairs.sort();
+  return pairs.join(";");
+}
+
 export type AuthUser = {
   id: string;
   name: string;

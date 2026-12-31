@@ -10,6 +10,7 @@ import {
 import { loadStudioPhotosByIds } from "../../../lib/blog-stories-db";
 import { isDemoUserEmail } from "../../../lib/env";
 import { resolveError, resolveNotice } from "../../../lib/notices";
+import { buildPhotoMediaUrls } from "../../../lib/r2";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import { resolveStudioName } from "../../../lib/studio";
 
@@ -66,6 +67,7 @@ const [pickerData, referencedLookup] = await Promise.all([
             id: photos.id,
             galleryId: photos.galleryId,
             sceneId: photos.sceneId,
+            r2KeyPrefix: photos.r2KeyPrefix,
             filename: photos.filename,
             width: photos.width,
             height: photos.height,
@@ -84,16 +86,63 @@ const [pickerData, referencedLookup] = await Promise.all([
   loadStudioPhotosByIds(db, studio.id, referencedIds),
 ]);
 
-const [initialPickerScenes, initialPickerPhotos] = pickerData;
-const referencedPhotos = [...referencedLookup.photosById.values()].map((p) => ({
-  id: p.id,
-  galleryId: p.galleryId,
-  sceneId: null as string | null,
-  filename: p.filename,
-  width: p.width,
-  height: p.height,
-  altText: p.altText,
-}));
+const [initialPickerScenes, rawInitialPickerPhotos] = pickerData;
+const galleryPrivacyById = new Map(
+  studioGalleries.map((g) => [g.id, g.privacyMode]),
+);
+const storyMediaNow = new Date();
+const initialPickerPrivacy = initialPickerGalleryId
+  ? (galleryPrivacyById.get(initialPickerGalleryId) ?? "private")
+  : "private";
+
+const [initialPickerPhotos, referencedPhotos] = await Promise.all([
+  Promise.all(
+    rawInitialPickerPhotos.map(async (p) => {
+      const urls = await buildPhotoMediaUrls({
+        env,
+        galleryId: p.galleryId,
+        photoId: p.id,
+        r2KeyPrefix: p.r2KeyPrefix,
+        privacyMode: initialPickerPrivacy,
+        now: storyMediaNow,
+      });
+      return {
+        id: p.id,
+        galleryId: p.galleryId,
+        sceneId: p.sceneId,
+        filename: p.filename,
+        width: p.width,
+        height: p.height,
+        altText: p.altText,
+        thumbUrl: urls.thumbUrl,
+        webUrl: urls.webUrl,
+      };
+    }),
+  ),
+  Promise.all(
+    [...referencedLookup.photosById.values()].map(async (p) => {
+      const urls = await buildPhotoMediaUrls({
+        env,
+        galleryId: p.galleryId,
+        photoId: p.id,
+        r2KeyPrefix: p.r2KeyPrefix,
+        privacyMode: galleryPrivacyById.get(p.galleryId) ?? "private",
+        now: storyMediaNow,
+      });
+      return {
+        id: p.id,
+        galleryId: p.galleryId,
+        sceneId: null as string | null,
+        filename: p.filename,
+        width: p.width,
+        height: p.height,
+        altText: p.altText,
+        thumbUrl: urls.thumbUrl,
+        webUrl: urls.webUrl,
+      };
+    }),
+  ),
+]);
 
 const studioName = resolveStudioName(studio);
 const isDemo = isDemoUserEmail(user.email, env);

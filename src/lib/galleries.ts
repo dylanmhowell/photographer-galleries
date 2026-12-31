@@ -1,4 +1,4 @@
-import { desc, eq, getTableName, sql, type AnyColumn } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import { galleries, galleryVisitors, photos } from "../db/schema";
 import { createId, slugify } from "./id";
@@ -44,18 +44,32 @@ export async function generateUniqueGallerySlug(
 }
 
 /**
- * Drizzle drops table prefixes from columns in the select list of a single-table
- * query. Inside a correlated subquery that makes `${galleries.id}` bind to the
- * inner table's own `id`, so correlation columns must be qualified explicitly.
+ * Studio galleries with per-gallery photo, storage, and visitor totals, plus
+ * cover photo `r2KeyPrefix` so the dashboard can emit presigned cover thumbs.
+ * Uses pre-aggregated LEFT JOIN subqueries (one grouped pass per table) instead
+ * of correlated per-row subqueries.
  */
-function qualified(column: AnyColumn) {
-  return sql`${sql.identifier(getTableName(column.table))}.${sql.identifier(column.name)}`;
-}
-
-/** Studio galleries with per-gallery photo, storage, and visitor totals. */
 export function selectStudioGalleriesWithStats(db: Db, studioId: string) {
-  const inGallery = (galleryId: AnyColumn) =>
-    sql`${qualified(galleryId)} = ${qualified(galleries.id)}`;
+  const photoStats = db
+    .select({
+      galleryId: photos.galleryId,
+      photoCount: sql<number>`count(*)::int`.as("photo_count"),
+      totalBytes: sql<number>`coalesce(sum(${photos.fullBytes} + ${photos.webBytes} + ${photos.thumbBytes}), 0)::bigint`.as(
+        "total_bytes",
+      ),
+    })
+    .from(photos)
+    .groupBy(photos.galleryId)
+    .as("photo_stats");
+
+  const visitorStats = db
+    .select({
+      galleryId: galleryVisitors.galleryId,
+      visitorCount: sql<number>`count(*)::int`.as("visitor_count"),
+    })
+    .from(galleryVisitors)
+    .groupBy(galleryVisitors.galleryId)
+    .as("visitor_stats");
 
   return db
     .select({
@@ -67,26 +81,20 @@ export function selectStudioGalleriesWithStats(db: Db, studioId: string) {
       clientName: galleries.clientName,
       clientEmail: galleries.clientEmail,
       coverPhotoId: galleries.coverPhotoId,
+      coverR2KeyPrefix: photos.r2KeyPrefix,
       eventDate: galleries.eventDate,
       status: galleries.status,
       privacyMode: galleries.privacyMode,
       storageClass: galleries.storageClass,
       expiresAt: galleries.expiresAt,
-      photoCount: sql<number>`(
-        select count(*)::int from ${photos}
-        where ${inGallery(photos.galleryId)}
-      )`,
-      totalBytes: sql<number>`(
-        select coalesce(sum(${photos.fullBytes} + ${photos.webBytes} + ${photos.thumbBytes}), 0)::bigint
-        from ${photos}
-        where ${inGallery(photos.galleryId)}
-      )`,
-      visitorCount: sql<number>`(
-        select count(*)::int from ${galleryVisitors}
-        where ${inGallery(galleryVisitors.galleryId)}
-      )`,
+      photoCount: sql<number>`coalesce(${photoStats.photoCount}, 0)::int`,
+      totalBytes: sql<number>`coalesce(${photoStats.totalBytes}, 0)::bigint`,
+      visitorCount: sql<number>`coalesce(${visitorStats.visitorCount}, 0)::int`,
     })
     .from(galleries)
+    .leftJoin(photoStats, eq(photoStats.galleryId, galleries.id))
+    .leftJoin(visitorStats, eq(visitorStats.galleryId, galleries.id))
+    .leftJoin(photos, eq(photos.id, galleries.coverPhotoId))
     .where(eq(galleries.studioId, studioId))
     .orderBy(desc(galleries.eventDate), desc(galleries.createdAt));
 }

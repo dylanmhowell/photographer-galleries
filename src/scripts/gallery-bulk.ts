@@ -22,6 +22,7 @@ type EditorPhotoPageItem = {
   orientation: "portrait" | "landscape" | "square";
   orientationLabel: string;
   favListNames: string[];
+  thumbUrl?: string;
 };
 
 const HEART_FILLED_SVG =
@@ -275,9 +276,12 @@ function initGalleryBulkActions(): void {
     const stage = document.createElement("div");
     stage.className = "editor-photo-stage";
     const img = document.createElement("img");
-    img.src = `/media/${encodeURIComponent(galleryId!)}/${encodeURIComponent(photo.id)}/thumb`;
+    img.src =
+      photo.thumbUrl ||
+      `/media/${encodeURIComponent(galleryId!)}/${encodeURIComponent(photo.id)}/thumb`;
     img.alt = photo.altText;
     img.loading = "lazy";
+    img.decoding = "async";
     img.draggable = false;
     stage.appendChild(img);
     selectArea.appendChild(stage);

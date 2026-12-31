@@ -6,6 +6,7 @@ import {
   galleryVisitors,
   photos,
 } from "../../../../../db/schema";
+import { runInBackground } from "../../../../../lib/background";
 import { dispatchCrmActivityWebhook } from "../../../../../lib/crm-webhook";
 import { normalizeFavoriteNote } from "../../../../../lib/favorite-notes";
 import {
@@ -175,24 +176,30 @@ export const POST: APIRoute = async (context) => {
         .set({ updatedAt: new Date() })
         .where(eq(favoriteLists.id, targetList.id)),
     ]);
-    await dispatchCrmActivityWebhook({
-      studio: gallery.studio,
-      env,
-      event: "gallery.favorite_updated",
-      gallery,
-      visitor: {
-        id: visitorId,
-        email: viewer.session?.email ?? viewer.adminEmail ?? undefined,
-        role: viewer.effectiveRole,
-      },
-      favorite: {
-        listId: targetList.id,
-        listName: targetList.name,
-        photoId: photo.id,
-        favorited: true,
-        note,
-      },
-    });
+    const bgList = targetList;
+    const bgRole = viewer.effectiveRole;
+    runInBackground(
+      () =>
+        dispatchCrmActivityWebhook({
+          studio: gallery.studio,
+          env,
+          event: "gallery.favorite_updated",
+          gallery,
+          visitor: {
+            id: visitorId,
+            email: viewer.session?.email ?? viewer.adminEmail ?? undefined,
+            role: bgRole,
+          },
+          favorite: {
+            listId: bgList.id,
+            listName: bgList.name,
+            photoId: photo.id,
+            favorited: true,
+            note,
+          },
+        }),
+      "favorite-note-crm-webhook",
+    );
     return Response.json({
       ok: true,
       list: { id: targetList.id, name: targetList.name },
@@ -221,24 +228,30 @@ export const POST: APIRoute = async (context) => {
         .set({ updatedAt: new Date() })
         .where(eq(favoriteLists.id, targetList.id)),
     ]);
-    await dispatchCrmActivityWebhook({
-      studio: gallery.studio,
-      env,
-      event: "gallery.favorite_updated",
-      gallery,
-      visitor: {
-        id: visitorId,
-        email: viewer.session?.email ?? viewer.adminEmail ?? undefined,
-        role: viewer.effectiveRole,
-      },
-      favorite: {
-        listId: targetList.id,
-        listName: targetList.name,
-        photoId: photo.id,
-        favorited: true,
-        note,
-      },
-    });
+    const bgList = targetList;
+    const bgRole = viewer.effectiveRole;
+    runInBackground(
+      () =>
+        dispatchCrmActivityWebhook({
+          studio: gallery.studio,
+          env,
+          event: "gallery.favorite_updated",
+          gallery,
+          visitor: {
+            id: visitorId,
+            email: viewer.session?.email ?? viewer.adminEmail ?? undefined,
+            role: bgRole,
+          },
+          favorite: {
+            listId: bgList.id,
+            listName: bgList.name,
+            photoId: photo.id,
+            favorited: true,
+            note,
+          },
+        }),
+      "favorite-note-crm-webhook",
+    );
     return Response.json({
       ok: true,
       list: { id: targetList.id, name: targetList.name },

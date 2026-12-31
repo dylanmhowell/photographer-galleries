@@ -38,6 +38,7 @@ import {
   getPhotoOrientation,
   normalizeOrientationFilter,
 } from "../../../lib/photo-orientation";
+import { buildPhotoMediaUrl } from "../../../lib/r2";
 import { requirePhotographerOrRedirect } from "../../../lib/request";
 import {
   resolveGallerySectionLabel,
@@ -200,6 +201,52 @@ const editorPage = isPaginatedEditor
       nextCursor: null as number | null,
     };
 const initialEditorPhotos = editorPage.items;
+
+// Sign presigned R2 GET URLs for the initial editor grid, cover preview, and favorite previews.
+const editorMediaNow = new Date();
+const editorPhotoById = new Map(galleryPhotos.map((p) => [p.id, p]));
+const thumbPhotoIdsToSign = new Set<string>(initialEditorPhotos.map((p) => p.id));
+for (const list of favoriteListSummaries) {
+  for (const item of list.items.slice(0, 8)) {
+    thumbPhotoIdsToSign.add(item.photoId);
+  }
+}
+const coverPhotoObj = gallery.coverPhotoId
+  ? (editorPhotoById.get(gallery.coverPhotoId) ?? null)
+  : null;
+
+const [thumbUrlPairs, coverWebUrl] = await Promise.all([
+  Promise.all(
+    Array.from(thumbPhotoIdsToSign).map(async (photoId) => {
+      const p = editorPhotoById.get(photoId);
+      if (!p) {
+        return [photoId, `/media/${gallery.id}/${photoId}/thumb`] as const;
+      }
+      const url = await buildPhotoMediaUrl({
+        env,
+        galleryId: gallery.id,
+        photoId: p.id,
+        r2KeyPrefix: p.r2KeyPrefix,
+        variant: "thumb",
+        privacyMode: gallery.privacyMode,
+        now: editorMediaNow,
+      });
+      return [photoId, url] as const;
+    }),
+  ),
+  coverPhotoObj
+    ? buildPhotoMediaUrl({
+        env,
+        galleryId: gallery.id,
+        photoId: coverPhotoObj.id,
+        r2KeyPrefix: coverPhotoObj.r2KeyPrefix,
+        variant: "web",
+        privacyMode: gallery.privacyMode,
+        now: editorMediaNow,
+      })
+    : Promise.resolve(null),
+]);
+const editorThumbUrlById = new Map<string, string>(thumbUrlPairs);
 
 const resolvedGalleryId = gallery.id;
 function buildGalleryFilterHref(scene: string): string {
@@ -432,11 +479,12 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
               class:list={["relative h-full w-full", !isDemo && "cursor-crosshair"]}
             >
               <img
-                src={`/media/${gallery.id}/${coverPhoto.id}/web`}
+                src={coverWebUrl ?? `/media/${gallery.id}/${coverPhoto.id}/web`}
                 alt={coverPhoto.altText ?? coverPhoto.filename}
                 class="pointer-events-none absolute inset-0 h-full w-full object-cover"
                 style={`object-position: ${gallery.coverFocalX ?? 50}% ${gallery.coverFocalY ?? 50}%;`}
                 loading="lazy"
+                decoding="async"
                 draggable="false"
               />
             </div>
@@ -1227,9 +1275,10 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                 >
                   <div class="editor-photo-stage">
                     <img
-                      src={`/media/${gallery.id}/${photo.id}/thumb`}
+                      src={editorThumbUrlById.get(photo.id) ?? `/media/${gallery.id}/${photo.id}/thumb`}
                       alt={photo.altText ?? photo.filename}
                       loading="lazy"
+                      decoding="async"
                       draggable="false"
                     />
                   </div>
@@ -1485,11 +1534,12 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                       <div class="mt-3 flex flex-wrap gap-1.5">
                         {list.items.slice(0, 8).map((item) => (
                           <img
-                            src={`/media/${gallery.id}/${item.photoId}/thumb`}
+                            src={editorThumbUrlById.get(item.photoId) ?? `/media/${gallery.id}/${item.photoId}/thumb`}
                             alt={item.filename}
                             title={item.note ? `${item.filename} — ${item.note}` : item.filename}
                             class="size-12 rounded-md border border-[var(--color-line)] object-cover"
                             loading="lazy"
+                            decoding="async"
                           />
                         ))}
                         {list.items.length > 8 && (

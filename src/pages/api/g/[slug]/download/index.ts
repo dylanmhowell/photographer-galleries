@@ -5,7 +5,9 @@ import {
   computeAnalyticsSessionKey,
   recordZipDownloadEvent,
 } from "../../../../../lib/analytics";
+import { runInBackground } from "../../../../../lib/background";
 import { dispatchCrmActivityWebhook } from "../../../../../lib/crm-webhook";
+import { resolveMaxZipPhotosPerPart } from "../../../../../lib/env";
 import {
   parseSelectedPhotoIds,
   recordVisitorDownload,
@@ -74,6 +76,7 @@ async function handleDownload(
     listId: params.listId,
     photoIds: params.photoIds,
     enforcePin: true,
+    maxEntriesPerPart: resolveMaxZipPhotosPerPart(env),
   });
 
   if (!plan.ok) {
@@ -126,63 +129,66 @@ async function handleDownload(
     );
   }
 
-  if (plan.viewer.session?.vid && !plan.viewer.isStudioOwner) {
-    await recordVisitorDownload(db, plan.gallery.id, plan.viewer.session.vid);
-  }
+  const userAgent = context.request.headers.get("user-agent");
+  runInBackground(async () => {
+    if (plan.viewer.session?.vid && !plan.viewer.isStudioOwner) {
+      await recordVisitorDownload(db, plan.gallery.id, plan.viewer.session.vid);
+    }
 
-  if (!plan.viewer.isStudioOwner && plan.gallery.status === "active") {
-    const sessionKey = await computeAnalyticsSessionKey({
-      galleryId: plan.gallery.id,
-      ip,
-      userAgent: context.request.headers.get("user-agent"),
-      secret: env.GALLERY_SESSION_SECRET,
-    });
-    const trackedPhotoIds =
-      plan.scope === "selection" || plan.scope === "favorites"
-        ? selectedPart.entries.slice(0, 100).map((entry) => entry.photoId)
-        : undefined;
-    await recordZipDownloadEvent(db, {
-      studioId: plan.gallery.studioId,
-      galleryId: plan.gallery.id,
-      visitorId: plan.viewer.session?.vid ?? null,
-      actorRole: plan.viewer.effectiveRole === "client" ? "client" : "guest",
-      sessionKey,
-      downloadSize: plan.size,
-      downloadScope: plan.scope,
-      photoCount: selectedPart.photoCount,
-      metadata: {
-        scopeLabel: plan.scopeLabel,
-        partNumber: selectedPart.partNumber,
-        totalParts: selectedPart.totalParts,
-        ...(trackedPhotoIds && trackedPhotoIds.length > 0
-          ? { photoIds: trackedPhotoIds }
-          : {}),
-      },
-    });
-  }
-
-  const galleryStudio = await db.query.studios.findFirst({
-    where: eq(studios.id, plan.gallery.studioId),
-    columns: { crmActivityWebhookUrl: true, crmWebhookSecretEnc: true },
-  });
-  if (galleryStudio) {
-    await dispatchCrmActivityWebhook({
-      studio: galleryStudio,
-      env,
-      event: "gallery.downloaded",
-      gallery: plan.gallery,
-      visitor: {
-        id: plan.viewer.session?.vid,
-        email: plan.viewer.session?.email ?? plan.viewer.adminEmail ?? undefined,
-        role: plan.viewer.effectiveRole ?? "guest",
-      },
-      download: {
-        scope: plan.scope,
-        size: plan.size,
+    if (!plan.viewer.isStudioOwner && plan.gallery.status === "active") {
+      const sessionKey = await computeAnalyticsSessionKey({
+        galleryId: plan.gallery.id,
+        ip,
+        userAgent,
+        secret: env.GALLERY_SESSION_SECRET,
+      });
+      const trackedPhotoIds =
+        plan.scope === "selection" || plan.scope === "favorites"
+          ? selectedPart.entries.slice(0, 100).map((entry) => entry.photoId)
+          : undefined;
+      await recordZipDownloadEvent(db, {
+        studioId: plan.gallery.studioId,
+        galleryId: plan.gallery.id,
+        visitorId: plan.viewer.session?.vid ?? null,
+        actorRole: plan.viewer.effectiveRole === "client" ? "client" : "guest",
+        sessionKey,
+        downloadSize: plan.size,
+        downloadScope: plan.scope,
         photoCount: selectedPart.photoCount,
-      },
+        metadata: {
+          scopeLabel: plan.scopeLabel,
+          partNumber: selectedPart.partNumber,
+          totalParts: selectedPart.totalParts,
+          ...(trackedPhotoIds && trackedPhotoIds.length > 0
+            ? { photoIds: trackedPhotoIds }
+            : {}),
+        },
+      });
+    }
+
+    const galleryStudio = await db.query.studios.findFirst({
+      where: eq(studios.id, plan.gallery.studioId),
+      columns: { crmActivityWebhookUrl: true, crmWebhookSecretEnc: true },
     });
-  }
+    if (galleryStudio) {
+      await dispatchCrmActivityWebhook({
+        studio: galleryStudio,
+        env,
+        event: "gallery.downloaded",
+        gallery: plan.gallery,
+        visitor: {
+          id: plan.viewer.session?.vid,
+          email: plan.viewer.session?.email ?? plan.viewer.adminEmail ?? undefined,
+          role: plan.viewer.effectiveRole ?? "guest",
+        },
+        download: {
+          scope: plan.scope,
+          size: plan.size,
+          photoCount: selectedPart.photoCount,
+        },
+      });
+    }
+  }, "zip-download-analytics");
 
   const filename = buildDownloadArchiveFilename({
     gallerySlug: plan.gallery.slug,

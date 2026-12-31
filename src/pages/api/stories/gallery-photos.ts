@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { and, asc, eq } from "drizzle-orm";
 import { galleries, photos, scenes } from "../../../db/schema";
+import { buildPhotoMediaUrls } from "../../../lib/r2";
 import { requirePhotographer } from "../../../lib/request";
 
 /**
@@ -8,7 +9,7 @@ import { requirePhotographer } from "../../../lib/request";
  * blog story composer can switch between any gallery in the studio on demand.
  */
 export const GET: APIRoute = async (context) => {
-  const { user, studio, db } = await requirePhotographer(context);
+  const { user, studio, db, env } = await requirePhotographer(context);
   if (!user || !studio) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
@@ -55,6 +56,7 @@ export const GET: APIRoute = async (context) => {
         id: photos.id,
         galleryId: photos.galleryId,
         sceneId: photos.sceneId,
+        r2KeyPrefix: photos.r2KeyPrefix,
         filename: photos.filename,
         width: photos.width,
         height: photos.height,
@@ -71,11 +73,37 @@ export const GET: APIRoute = async (context) => {
       .orderBy(asc(photos.sortOrder), asc(photos.createdAt)),
   ]);
 
+  const mediaNow = new Date();
+  const signedPhotos = await Promise.all(
+    galleryPhotos.map(async (p) => {
+      const urls = await buildPhotoMediaUrls({
+        env,
+        galleryId: gallery.id,
+        photoId: p.id,
+        r2KeyPrefix: p.r2KeyPrefix,
+        privacyMode: gallery.privacyMode,
+        now: mediaNow,
+      });
+      return {
+        id: p.id,
+        galleryId: p.galleryId,
+        sceneId: p.sceneId,
+        filename: p.filename,
+        width: p.width,
+        height: p.height,
+        altText: p.altText,
+        hiddenByPhotographer: p.hiddenByPhotographer,
+        thumbUrl: urls.thumbUrl,
+        webUrl: urls.webUrl,
+      };
+    }),
+  );
+
   return new Response(
     JSON.stringify({
       gallery,
       scenes: galleryScenes,
-      photos: galleryPhotos,
+      photos: signedPhotos,
     }),
     {
       status: 200,

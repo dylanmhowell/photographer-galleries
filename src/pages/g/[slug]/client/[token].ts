@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { runInBackground } from "../../../../lib/background";
 import { dispatchCrmActivityWebhook } from "../../../../lib/crm-webhook";
 import {
   CLIENT_PREAUTH_TTL_SECONDS,
@@ -137,18 +138,22 @@ export const GET: APIRoute = async (context) => {
   );
   setGallerySessionCookie(context.cookies, gallery.id, sessionToken, isHttps);
 
-  await dispatchCrmActivityWebhook({
-    studio: gallery.studio,
-    env,
-    event: "gallery.visitor_accessed",
-    gallery,
-    visitor: {
-      id: visitor.id,
-      email: visitor.email,
-      name: visitor.name,
-      role: "client",
-    },
-  });
+  runInBackground(
+    () =>
+      dispatchCrmActivityWebhook({
+        studio: gallery.studio,
+        env,
+        event: "gallery.visitor_accessed",
+        gallery,
+        visitor: {
+          id: visitor.id,
+          email: visitor.email,
+          name: visitor.name,
+          role: "client",
+        },
+      }),
+    "client-link-crm-webhook",
+  );
 
   return new Response(null, {
     status: 302,

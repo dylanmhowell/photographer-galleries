@@ -32,6 +32,8 @@ export type AppEnv = AppBrandEnv & {
   BLOG_DEPLOY_HOOK_URL?: string;
   CRON_SECRET?: string;
   RENEWAL_WEBHOOK_SECRET?: string;
+  /** Optional max photo entries per server-side ZIP part (e.g. "40" on Workers Free). */
+  MAX_ZIP_PHOTOS_PER_PART?: string;
   /**
    * Localhost-only dev auth bypass (`astro dev` + loopback host only).
    * Ignored in production builds and stripped by `npm run secrets:push`.
@@ -39,6 +41,16 @@ export type AppEnv = AppBrandEnv & {
   LOCAL_DEV_BYPASS_AUTH?: string;
   LOCAL_DEV_BYPASS_EMAIL?: string;
 };
+
+export function resolveMaxZipPhotosPerPart(
+  env: Pick<AppEnv, "MAX_ZIP_PHOTOS_PER_PART">,
+): number | undefined {
+  const raw = env.MAX_ZIP_PHOTOS_PER_PART?.trim();
+  if (!raw) return undefined;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return undefined;
+  return Math.min(65_535, parsed);
+}
 
 export function isMultiStudioSignupEnabled(
   env: Pick<AppEnv, "ALLOW_SIGNUP">,
@@ -211,6 +223,7 @@ export function readEnv(
     BLOG_DEPLOY_HOOK_URL: merged.BLOG_DEPLOY_HOOK_URL,
     CRON_SECRET: merged.CRON_SECRET,
     RENEWAL_WEBHOOK_SECRET: merged.RENEWAL_WEBHOOK_SECRET,
+    MAX_ZIP_PHOTOS_PER_PART: merged.MAX_ZIP_PHOTOS_PER_PART,
     LOCAL_DEV_BYPASS_AUTH: merged.LOCAL_DEV_BYPASS_AUTH,
     LOCAL_DEV_BYPASS_EMAIL: merged.LOCAL_DEV_BYPASS_EMAIL,
   };
