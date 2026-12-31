@@ -1,4 +1,6 @@
 import {
+  EDITOR_CLEAN_MODE_STORAGE_KEY,
+  normalizeEditorCleanMode,
   normalizeOrientationFilter,
   normalizeThumbnailFitMode,
   THUMB_FIT_STORAGE_KEY,
@@ -73,6 +75,9 @@ function initGalleryBulkActions(): void {
   );
   const fitButtons = Array.from(
     root.querySelectorAll<HTMLButtonElement>("[data-thumb-fit-btn]"),
+  );
+  const cleanModeBtn = root.querySelector<HTMLButtonElement>(
+    "[data-clean-mode-toggle]",
   );
   const sceneLinks = Array.from(
     root.querySelectorAll<HTMLAnchorElement>("[data-scene-filter-link]"),
@@ -331,14 +336,14 @@ function initGalleryBulkActions(): void {
 
     const orientBadge = document.createElement("span");
     orientBadge.className =
-      "pointer-events-none absolute bottom-2 right-2 inline-flex items-center justify-center rounded-md bg-stone-900/65 p-1 text-white/95 shadow-xs backdrop-blur-[2px]";
+      "editor-photo-orient-badge pointer-events-none absolute bottom-2 right-2 inline-flex items-center justify-center rounded-md bg-stone-900/65 p-1 text-white/95 shadow-xs backdrop-blur-[2px]";
     orientBadge.innerHTML = `${ORIENTATION_SVGS[photo.orientation]}<span class="sr-only">${photo.orientationLabel}</span>`;
     selectArea.appendChild(orientBadge);
 
     card.appendChild(selectArea);
 
     const body = document.createElement("div");
-    body.className = "p-2.5";
+    body.className = "editor-photo-meta p-2.5";
 
     const nameEl = document.createElement("p");
     nameEl.className = "truncate text-xs font-semibold";
@@ -463,6 +468,38 @@ function initGalleryBulkActions(): void {
       if (seq === pageRequestSeq) {
         loadingMore = false;
         syncToolbar();
+      }
+    }
+  }
+
+  let cleanMode = false;
+
+  function applyCleanMode(enabled: boolean, persist = true): void {
+    cleanMode = enabled;
+    if (photoGrid) {
+      photoGrid.dataset.cleanMode = enabled ? "1" : "0";
+    }
+    if (cleanModeBtn) {
+      cleanModeBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
+      cleanModeBtn.title = enabled
+        ? "Show filenames, dimensions, file sizes, and card controls"
+        : "Hide filenames, dimensions, file sizes, and card controls";
+      cleanModeBtn.classList.toggle("border-[var(--color-ink)]", enabled);
+      cleanModeBtn.classList.toggle("bg-[var(--color-ink)]", enabled);
+      cleanModeBtn.classList.toggle("text-[var(--color-paper)]", enabled);
+      cleanModeBtn.classList.toggle("border-[var(--color-line)]", !enabled);
+      cleanModeBtn.classList.toggle("bg-white", !enabled);
+      cleanModeBtn.classList.toggle("text-[var(--color-ink-muted)]", !enabled);
+      cleanModeBtn.classList.toggle("hover:text-[var(--color-ink)]", !enabled);
+    }
+    if (persist) {
+      try {
+        window.localStorage.setItem(
+          EDITOR_CLEAN_MODE_STORAGE_KEY,
+          enabled ? "1" : "0",
+        );
+      } catch {
+        // Ignore storage restrictions (e.g. private browsing).
       }
     }
   }
@@ -787,6 +824,10 @@ function initGalleryBulkActions(): void {
     });
   }
 
+  cleanModeBtn?.addEventListener("click", () => {
+    applyCleanMode(!cleanMode, true);
+  });
+
   for (const btn of selectAllButtons) {
     btn.addEventListener("click", () => {
       if (busy) return;
@@ -910,14 +951,20 @@ function initGalleryBulkActions(): void {
   });
 
   let savedFit: ThumbnailFitMode = "fill";
+  let savedCleanMode = false;
   try {
     savedFit = normalizeThumbnailFitMode(
       window.localStorage.getItem(THUMB_FIT_STORAGE_KEY),
     );
+    savedCleanMode = normalizeEditorCleanMode(
+      window.localStorage.getItem(EDITOR_CLEAN_MODE_STORAGE_KEY),
+    );
   } catch {
     savedFit = "fill";
+    savedCleanMode = false;
   }
   applyThumbFit(savedFit, false);
+  applyCleanMode(savedCleanMode, false);
   applyOrientationFilter(activeOrientation, false);
 }
 

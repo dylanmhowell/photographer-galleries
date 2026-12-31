@@ -1,8 +1,11 @@
 import {
+  DASHBOARD_VIEW_STORAGE_KEY,
   normalizeDashboardPrivacyFilter,
   normalizeDashboardStatusFilter,
+  normalizeDashboardViewMode,
   type DashboardPrivacyFilter,
   type DashboardStatusFilter,
+  type DashboardViewMode,
 } from "../lib/galleries";
 
 function initDashboardFilter(): void {
@@ -23,6 +26,10 @@ function initDashboardFilter(): void {
   );
   const countEl = root.querySelector<HTMLElement>("[data-dashboard-count]");
   const emptyEl = root.querySelector<HTMLElement>("[data-dashboard-empty]");
+  const listEl = root.querySelector<HTMLElement>("[data-dashboard-list]");
+  const viewButtons = Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[data-dashboard-view-btn]"),
+  );
   const cards = Array.from(
     root.querySelectorAll<HTMLElement>("[data-gallery-row]"),
   );
@@ -34,6 +41,27 @@ function initDashboardFilter(): void {
     root.dataset.initialPrivacy,
   );
   let query = searchInput?.value ?? "";
+
+  function applyViewMode(mode: DashboardViewMode, persist = true): void {
+    if (listEl) {
+      listEl.dataset.dashboardView = mode;
+    }
+    for (const btn of viewButtons) {
+      const isSelected = btn.dataset.dashboardViewBtn === mode;
+      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+      btn.classList.toggle("bg-[var(--color-ink)]", isSelected);
+      btn.classList.toggle("text-[var(--color-paper)]", isSelected);
+      btn.classList.toggle("text-[var(--color-ink-muted)]", !isSelected);
+      btn.classList.toggle("hover:text-[var(--color-ink)]", !isSelected);
+    }
+    if (persist) {
+      try {
+        window.localStorage.setItem(DASHBOARD_VIEW_STORAGE_KEY, mode);
+      } catch {
+        // Ignore storage restrictions (e.g. private browsing).
+      }
+    }
+  }
 
   function syncUrl(): void {
     const url = new URL(window.location.href);
@@ -130,6 +158,25 @@ function initDashboardFilter(): void {
     applyFilter(true);
   });
 
+  for (const btn of viewButtons) {
+    btn.addEventListener("click", () => {
+      const next = normalizeDashboardViewMode(btn.dataset.dashboardViewBtn);
+      applyViewMode(next, true);
+    });
+  }
+
+  let initialView = normalizeDashboardViewMode(root.dataset.initialView);
+  if (root.dataset.hasExplicitView !== "1") {
+    try {
+      const stored = window.localStorage.getItem(DASHBOARD_VIEW_STORAGE_KEY);
+      if (stored) {
+        initialView = normalizeDashboardViewMode(stored);
+      }
+    } catch {
+      // Ignore storage restrictions (e.g. private browsing).
+    }
+  }
+  applyViewMode(initialView, false);
   applyFilter(false);
 }
 

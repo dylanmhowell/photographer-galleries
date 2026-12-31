@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DASHBOARD_VIEW_STORAGE_KEY,
   normalizeDashboardStatusFilter,
   normalizeDashboardPrivacyFilter,
+  normalizeDashboardViewMode,
   filterStudioGalleries,
 } from "../src/lib/galleries";
 import {
@@ -65,6 +67,20 @@ test("normalizeDashboardPrivacyFilter accepts valid values as-is", () => {
   assert.equal(normalizeDashboardPrivacyFilter("standard"), "standard");
   assert.equal(normalizeDashboardPrivacyFilter("password"), "password");
   assert.equal(normalizeDashboardPrivacyFilter("private"), "private");
+});
+
+// ── Dashboard view mode ──────────────────────────────────────────────────────
+
+test("normalizeDashboardViewMode defaults to 'grid' and accepts 'list'", () => {
+  assert.equal(DASHBOARD_VIEW_STORAGE_KEY, "pg_dashboard_view_mode");
+  assert.equal(normalizeDashboardViewMode(null), "grid");
+  assert.equal(normalizeDashboardViewMode(undefined), "grid");
+  assert.equal(normalizeDashboardViewMode(""), "grid");
+  assert.equal(normalizeDashboardViewMode("grid"), "grid");
+  assert.equal(normalizeDashboardViewMode("  GRID  "), "grid");
+  assert.equal(normalizeDashboardViewMode("table"), "grid");
+  assert.equal(normalizeDashboardViewMode("list"), "list");
+  assert.equal(normalizeDashboardViewMode("  LIST  "), "list");
 });
 
 // ── filterStudioGalleries ────────────────────────────────────────────────────

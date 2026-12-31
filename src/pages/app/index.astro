@@ -6,6 +6,7 @@ import {
   formatBytes,
   normalizeDashboardPrivacyFilter,
   normalizeDashboardStatusFilter,
+  normalizeDashboardViewMode,
   selectStudioGalleriesWithStats,
 } from "../../lib/galleries";
 import { resolveError, resolveNotice } from "../../lib/notices";
@@ -65,6 +66,10 @@ const initialStatus = normalizeDashboardStatusFilter(
 const initialPrivacy = normalizeDashboardPrivacyFilter(
   Astro.url.searchParams.get("privacy"),
 );
+const rawViewParam = Astro.url.searchParams.get("view");
+const hasExplicitViewParam =
+  rawViewParam !== null && rawViewParam.trim() !== "";
+const initialView = normalizeDashboardViewMode(rawViewParam);
 const initialMatches = filterStudioGalleries(studioGalleries, {
   query: initialQuery,
   status: initialStatus,
@@ -163,17 +168,60 @@ function formatDate(value: Date | null) {
     data-dashboard-galleries
     data-initial-status={initialStatus}
     data-initial-privacy={initialPrivacy}
+    data-initial-view={initialView}
+    data-has-explicit-view={hasExplicitViewParam ? "1" : "0"}
   >
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 class="font-display text-xl font-semibold">All galleries</h2>
-      <span
-        data-dashboard-count
-        class="text-xs font-medium text-[var(--color-ink-muted)]"
-      >
-        {hasInitialFilters
-          ? `${initialMatches.length} of ${studioGalleries.length}`
-          : `${studioGalleries.length} total`}
-      </span>
+      <div class="flex flex-wrap items-center gap-3">
+        <span
+          data-dashboard-count
+          class="text-xs font-medium text-[var(--color-ink-muted)]"
+        >
+          {hasInitialFilters
+            ? `${initialMatches.length} of ${studioGalleries.length}`
+            : `${studioGalleries.length} total`}
+        </span>
+
+        {studioGalleries.length > 0 && (
+          <div
+            class="inline-flex items-center rounded-lg border border-[var(--color-line)] bg-white p-0.5 text-xs"
+            role="group"
+            aria-label="Galleries view mode"
+          >
+            <button
+              type="button"
+              data-dashboard-view-btn="grid"
+              aria-pressed={initialView === "grid" ? "true" : "false"}
+              title="Grid view"
+              class:list={[
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold transition",
+                initialView === "grid"
+                  ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                  : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+              ]}
+            >
+              <Icon name="grid" class="size-3.5" />
+              Grid
+            </button>
+            <button
+              type="button"
+              data-dashboard-view-btn="list"
+              aria-pressed={initialView === "list" ? "true" : "false"}
+              title="List view"
+              class:list={[
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold transition",
+                initialView === "list"
+                  ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                  : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
+              ]}
+            >
+              <Icon name="list" class="size-3.5" />
+              List
+            </button>
+          </div>
+        )}
+      </div>
     </div>
 
     {
@@ -283,7 +331,11 @@ function formatDate(value: Date | null) {
             <p class="mt-1">Try a different search term or reset your status/privacy filter.</p>
           </div>
 
-          <div class="mt-4 grid gap-3">
+          <div
+            data-dashboard-list
+            data-dashboard-view={initialView}
+            class="dashboard-galleries-list mt-4"
+          >
             {studioGalleries.map((gallery) => {
               const searchBlob = [
                 gallery.title,
@@ -294,6 +346,18 @@ function formatDate(value: Date | null) {
               ]
                 .join(" ")
                 .toLowerCase();
+              const photoCount = Number(gallery.photoCount || 0);
+              const totalBytes = Number(gallery.totalBytes || 0);
+              const gridMetaPrimary = [
+                gallery.eventDate ? formatDate(gallery.eventDate) : null,
+                gallery.location || gallery.clientName || null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              const gridMetaSecondary =
+                gallery.location && gallery.clientName
+                  ? gallery.clientName
+                  : gallery.clientEmail || null;
               return (
                 <a
                   href={`/app/galleries/${gallery.id}`}
@@ -302,53 +366,105 @@ function formatDate(value: Date | null) {
                   data-privacy={gallery.privacyMode}
                   data-search={searchBlob}
                   hidden={!initialMatchIds.has(gallery.id)}
-                  class="panel flex flex-wrap items-center justify-between gap-4 transition hover:border-[var(--color-accent)]/50"
+                  class="dashboard-gallery-card group"
                 >
-                  <div class="flex min-w-0 items-center gap-4">
-                    <div class="grid h-16 w-24 shrink-0 place-items-center overflow-hidden rounded-lg border border-[var(--color-line)] bg-stone-100">
-                      {gallery.coverThumbUrl ? (
-                        <img
-                          src={gallery.coverThumbUrl}
-                          alt=""
-                          class="h-full w-full object-cover"
-                          loading="lazy"
-                          decoding="async"
-                        />
-                      ) : (
-                        <Icon name="images" class="size-6 text-stone-400" />
-                      )}
-                    </div>
+                  <div class="dashboard-card-media">
+                    {gallery.coverThumbUrl ? (
+                      <img
+                        src={gallery.coverThumbUrl}
+                        alt=""
+                        class="dashboard-card-img"
+                        style={`object-position: ${gallery.coverFocalX ?? 50}% ${gallery.coverFocalY ?? 50}%;`}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      <Icon name="images" class="size-6 text-stone-400" />
+                    )}
 
-                    <div class="min-w-0">
+                    <span
+                      class:list={[
+                        "dashboard-grid-only status-pill absolute left-2.5 top-2.5 shadow-xs",
+                        statusPillClasses(gallery.status),
+                      ]}
+                    >
+                      {gallery.status}
+                    </span>
+
+                    {gallery.privacyMode !== "standard" && (
+                      <span class="dashboard-grid-only absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-stone-900/75 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-xs">
+                        <Icon
+                          name={gallery.privacyMode === "private" ? "shield" : "lock"}
+                          class="size-3"
+                        />
+                        {gallery.privacyMode === "private" ? "Private" : "Password"}
+                      </span>
+                    )}
+
+                    <span class="dashboard-grid-only absolute bottom-2.5 right-2.5 rounded-full bg-stone-900/70 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-xs">
+                      {photoCount.toLocaleString()}{" "}
+                      {photoCount === 1 ? "photo" : "photos"}
+                    </span>
+                  </div>
+
+                  <div class="dashboard-card-body">
+                    <div class="dashboard-card-info min-w-0">
                       <div class="flex flex-wrap items-center gap-2">
-                        <p class="truncate font-display text-lg font-semibold">
+                        <p class="truncate font-display text-lg font-semibold leading-snug">
                           {gallery.title}
                         </p>
-                        <span class:list={["status-pill", statusPillClasses(gallery.status)]}>
+                        <span
+                          class:list={[
+                            "dashboard-list-only status-pill",
+                            statusPillClasses(gallery.status),
+                          ]}
+                        >
                           {gallery.status}
                         </span>
                       </div>
-                      <p class="mt-1 text-sm text-[var(--color-ink-muted)]">
+
+                      <p class="dashboard-list-only mt-1 text-sm text-[var(--color-ink-muted)]">
                         /g/{gallery.slug} · {formatDate(gallery.eventDate)} ·{" "}
-                        {Number(gallery.photoCount || 0).toLocaleString()} photos (
-                        {formatBytes(Number(gallery.totalBytes || 0))}) ·{" "}
+                        {photoCount.toLocaleString()} photos (
+                        {formatBytes(totalBytes)}) ·{" "}
                         {privacyLabel(gallery.privacyMode)}
                       </p>
                       {(gallery.clientName || gallery.clientEmail || gallery.location) && (
-                        <p class="mt-0.5 truncate text-xs text-[var(--color-ink-muted)]">
+                        <p class="dashboard-list-only mt-0.5 truncate text-xs text-[var(--color-ink-muted)]">
                           {[gallery.clientName, gallery.clientEmail, gallery.location]
                             .filter(Boolean)
                             .join(" · ")}
                         </p>
                       )}
-                    </div>
-                  </div>
 
-                  <div class="text-right text-xs text-[var(--color-ink-muted)]">
-                    <p>Expires: {formatDate(gallery.expiresAt)}</p>
-                    <p class="mt-0.5 capitalize">
-                      Storage: {gallery.storageClass.replace("_", " ")}
-                    </p>
+                      {gridMetaPrimary && (
+                        <p class="dashboard-grid-only mt-1 truncate text-xs text-[var(--color-ink-muted)]">
+                          {gridMetaPrimary}
+                        </p>
+                      )}
+                      {gridMetaSecondary && (
+                        <p class="dashboard-grid-only mt-0.5 truncate text-xs text-[var(--color-ink-muted)]">
+                          {gridMetaSecondary}
+                        </p>
+                      )}
+                    </div>
+
+                    <div class="dashboard-card-aside text-xs text-[var(--color-ink-muted)]">
+                      <span class="dashboard-grid-only min-w-0 truncate font-mono text-[11px]">
+                        /g/{gallery.slug}
+                      </span>
+                      <span class="dashboard-grid-only shrink-0 text-right">
+                        {formatBytes(totalBytes)}
+                        {gallery.expiresAt ? ` · Exp ${formatDate(gallery.expiresAt)}` : ""}
+                      </span>
+
+                      <div class="dashboard-list-only text-right">
+                        <p>Expires: {formatDate(gallery.expiresAt)}</p>
+                        <p class="mt-0.5 capitalize">
+                          Storage: {gallery.storageClass.replace("_", " ")}
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 </a>
               );
