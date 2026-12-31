@@ -334,6 +334,12 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
         Copy Guest Link
       </button>
       <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+        <input type="hidden" name="mode" value="client" />
+        <button type="submit" class="btn btn-secondary text-sm">
+          Preview as client
+        </button>
+      </form>
+      <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
         <input type="hidden" name="mode" value="guest" />
         <button type="submit" class="btn btn-secondary text-sm">
           Preview as guest
@@ -487,7 +493,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
         Drag &amp; drop photos or folders here
       </p>
       <p class="mt-1 text-xs text-[var(--color-ink-muted)]">
-        JPEG, PNG, or WebP · For 500+ photo migrations from disk, you can also run <code>node scripts/upload-gallery.mjs</code>.
+        JPEG, PNG, WebP, or HEIC/HEIF · For 500+ photo migrations from disk, you can also run <code>node scripts/upload-gallery.mjs</code>.
       </p>
 
       <div class="mt-4 flex flex-wrap justify-center gap-2.5">
@@ -496,7 +502,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
           <input
             type="file"
             multiple
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
             class="sr-only"
             data-file-input
             disabled={isDemo}

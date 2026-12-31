@@ -336,7 +336,7 @@ const allowFullResDownload = viewer.isAdmin || gallery.allowFullResDownload;
 const canDownloadAny = allowWebDownload || allowFullResDownload;
 const requiresDownloadPin =
   !viewer.isAdmin &&
-  viewer.session?.role !== "client" &&
+  viewer.effectiveRole !== "client" &&
   Boolean(gallery.downloadPinHash) &&
   !viewer.session?.pinVerified;
 
@@ -391,26 +391,37 @@ const instagramUrl = studio.instagramHandle
   {/* 1. ARCHIVED GALLERY VIEW */}
   {isArchivedForVisitor ? (
     <main class="flex min-h-screen flex-col items-center justify-center px-5 py-16">
-      {viewer.previewAsGuest && (
+      {(viewer.previewAsGuest || viewer.previewAsClient) && (
         <div class="mb-6 w-full max-w-lg">
           <div class="border-b border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-2.5 text-xs">
             <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2">
                 <span class="rounded-full bg-[var(--color-accent)] px-2.5 py-0.5 font-semibold text-white">
-                  Guest preview
+                  {viewer.previewAsClient ? "Client preview" : "Guest preview"}
                 </span>
                 <span class="text-[var(--color-ink-muted)]">
-                  You are seeing this gallery the way a guest would.
+                  {viewer.previewAsClient
+                    ? "You are seeing this gallery the way the primary client would."
+                    : "You are seeing this gallery the way a guest would."}
                 </span>
               </div>
               <div class="flex items-center gap-3">
+                <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+                  <input type="hidden" name="mode" value={viewer.previewAsClient ? "guest" : "client"} />
+                  <button
+                    type="submit"
+                    class="font-semibold text-[var(--color-accent)] hover:underline"
+                  >
+                    {viewer.previewAsClient ? "Switch to guest" : "Switch to client"}
+                  </button>
+                </form>
                 <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
                   <input type="hidden" name="mode" value="admin" />
                   <button
                     type="submit"
                     class="font-semibold text-[var(--color-accent)] hover:underline"
                   >
-                    Exit guest preview
+                    Exit preview
                   </button>
                 </form>
                 <a
@@ -510,12 +521,21 @@ const instagramUrl = studio.instagramHandle
               </div>
               <div class="flex items-center gap-3">
                 <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+                  <input type="hidden" name="mode" value="client" />
+                  <button
+                    type="submit"
+                    class="font-semibold text-[var(--color-accent)] hover:underline"
+                  >
+                    Switch to client
+                  </button>
+                </form>
+                <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
                   <input type="hidden" name="mode" value="admin" />
                   <button
                     type="submit"
                     class="font-semibold text-[var(--color-accent)] hover:underline"
                   >
-                    Exit guest preview
+                    Exit preview
                   </button>
                 </form>
                 <a
@@ -866,6 +886,15 @@ const instagramUrl = studio.instagramHandle
             </div>
             <div class="flex items-center gap-3">
               <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+                <input type="hidden" name="mode" value="client" />
+                <button
+                  type="submit"
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  Preview as client
+                </button>
+              </form>
+              <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
                 <input type="hidden" name="mode" value="guest" />
                 <button
                   type="submit"
@@ -885,26 +914,37 @@ const instagramUrl = studio.instagramHandle
         </div>
       )}
 
-      {/* Guest Preview Banner */}
-      {viewer.previewAsGuest && (
+      {/* Client / Guest Preview Banner */}
+      {(viewer.previewAsGuest || viewer.previewAsClient) && (
         <div class="border-b border-[var(--color-line)] bg-[var(--color-paper-elevated)] px-4 py-2.5 text-xs">
           <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="rounded-full bg-[var(--color-accent)] px-2.5 py-0.5 font-semibold text-white">
-                Guest preview
+                {viewer.previewAsClient ? "Client preview" : "Guest preview"}
               </span>
               <span class="text-[var(--color-ink-muted)]">
-                You are seeing this gallery the way a guest would.
+                {viewer.previewAsClient
+                  ? "You are seeing this gallery with Client privileges (hide photos, no guest download PIN)."
+                  : "You are seeing this gallery the way a guest would."}
               </span>
             </div>
             <div class="flex items-center gap-3">
+              <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
+                <input type="hidden" name="mode" value={viewer.previewAsClient ? "guest" : "client"} />
+                <button
+                  type="submit"
+                  class="font-semibold text-[var(--color-accent)] hover:underline"
+                >
+                  {viewer.previewAsClient ? "Switch to guest" : "Switch to client"}
+                </button>
+              </form>
               <form method="POST" action={`/api/galleries/${gallery.id}/preview-mode`}>
                 <input type="hidden" name="mode" value="admin" />
                 <button
                   type="submit"
                   class="font-semibold text-[var(--color-accent)] hover:underline"
                 >
-                  Exit guest preview
+                  Exit preview
                 </button>
               </form>
               <a

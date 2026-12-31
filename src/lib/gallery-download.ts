@@ -191,7 +191,7 @@ export async function resolveGalleryDownloadPlan(opts: {
   const requiresPin =
     size === "full" &&
     !viewer.isAdmin &&
-    viewer.session?.role !== "client" &&
+    viewer.effectiveRole !== "client" &&
     Boolean(gallery.downloadPinHash) &&
     !viewer.session?.pinVerified;
 

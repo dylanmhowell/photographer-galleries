@@ -2,7 +2,10 @@ import type { APIRoute } from "astro";
 import { eq } from "drizzle-orm";
 import { galleries, photos } from "../../../../db/schema";
 import { hasAuthSessionCookie } from "../../../../lib/auth";
-import { previewGuestCookieName } from "../../../../lib/gallery-access";
+import {
+  parseGalleryPreviewMode,
+  previewGuestCookieName,
+} from "../../../../lib/gallery-access";
 import { recordVisitorDownload } from "../../../../lib/gallery-download";
 import {
   canAccessGalleryMedia,
@@ -155,11 +158,14 @@ async function handleMediaRequest(
     }
   }
 
-  // During guest preview, the owning photographer is treated as a guest.
-  const previewAsGuest =
-    isStudioOwner &&
-    context.cookies.get(previewGuestCookieName(policy.id))?.value === "1";
-  isAdmin = isStudioOwner && !previewAsGuest;
+  // During guest or client preview, the owning photographer sees the gallery as that role.
+  const previewMode = isStudioOwner
+    ? parseGalleryPreviewMode(
+        context.cookies.get(previewGuestCookieName(policy.id))?.value,
+      )
+    : null;
+  const previewAsClient = previewMode === "client";
+  isAdmin = isStudioOwner && previewMode === null;
 
   const cookieToken = context.cookies.get(
     gallerySessionCookieName(policy.id),
@@ -170,13 +176,15 @@ async function handleMediaRequest(
     env.GALLERY_SESSION_SECRET,
   );
 
-  const allowed = canAccessGalleryMedia({
-    isAdmin,
-    galleryStatus: policy.status,
-    privacyMode: policy.privacyMode,
-    requireGuestEmail: policy.requireGuestEmail,
-    session,
-  });
+  const allowed = previewAsClient
+    ? policy.status !== "archived"
+    : canAccessGalleryMedia({
+        isAdmin,
+        galleryStatus: policy.status,
+        privacyMode: policy.privacyMode,
+        requireGuestEmail: policy.requireGuestEmail,
+        session,
+      });
   if (!allowed) {
     return new Response("Unauthorized", {
       status: 401,
@@ -189,12 +197,14 @@ async function handleMediaRequest(
     return new Response("Not found", { status: 404 });
   }
 
+  const isClientRole = previewAsClient || session?.role === "client";
+
   // Enforce photo-level visibility rules per role.
   if (!isAdmin) {
     if (photo.hiddenByPhotographer) {
       return new Response("Not found", { status: 404 });
     }
-    if (photo.hiddenByClient && session?.role !== "client") {
+    if (photo.hiddenByClient && !isClientRole) {
       return new Response("Not found", { status: 404 });
     }
     if (rawVariant === "full") {
@@ -205,7 +215,7 @@ async function handleMediaRequest(
       }
       if (
         policy.hasDownloadPin &&
-        session?.role !== "client" &&
+        !isClientRole &&
         !session?.pinVerified
       ) {
         return new Response("Download PIN required", { status: 403 });

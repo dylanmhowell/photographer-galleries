@@ -168,8 +168,19 @@ export function clientPreAuthCookieName(galleryId: string): string {
   return `${PREAUTH_COOKIE_PREFIX}${safe}`;
 }
 
+export type GalleryPreviewMode = "guest" | "client" | null;
+
 export function previewGuestCookieName(galleryId: string): string {
   return `pg_preview_guest_${galleryId}`;
+}
+
+export function parseGalleryPreviewMode(
+  raw: string | null | undefined,
+): GalleryPreviewMode {
+  const value = raw?.trim().toLowerCase();
+  if (value === "1" || value === "guest") return "guest";
+  if (value === "client") return "client";
+  return null;
 }
 
 async function signPreAuth(payloadB64: string, secret: string): Promise<string> {
@@ -320,7 +331,9 @@ export async function upsertGalleryVisitor(
 export type ResolvedGalleryViewer = {
   isAdmin: boolean;
   isStudioOwner: boolean;
+  previewMode: GalleryPreviewMode;
   previewAsGuest: boolean;
+  previewAsClient: boolean;
   adminEmail: string | null;
   adminName: string | null;
   session: GallerySessionPayload | null;
@@ -339,7 +352,7 @@ export async function resolveGalleryViewer(
 ): Promise<ResolvedGalleryViewer> {
   let isAdmin = false;
   let isStudioOwner = false;
-  let previewAsGuest = false;
+  let previewMode: GalleryPreviewMode = null;
   let adminEmail: string | null = null;
   let adminName: string | null = null;
 
@@ -357,8 +370,10 @@ export async function resolveGalleryViewer(
   const previewCookie = context.cookies.get(
     previewGuestCookieName(gallery.id),
   )?.value;
-  previewAsGuest = isStudioOwner && previewCookie === "1";
-  isAdmin = isStudioOwner && !previewAsGuest;
+  previewMode = isStudioOwner ? parseGalleryPreviewMode(previewCookie) : null;
+  const previewAsGuest = previewMode === "guest";
+  const previewAsClient = previewMode === "client";
+  isAdmin = isStudioOwner && previewMode === null;
 
   const cookieToken = context.cookies.get(
     gallerySessionCookieName(gallery.id),
@@ -369,17 +384,21 @@ export async function resolveGalleryViewer(
     sessionSecret,
   );
 
-  const canAccess = canAccessGalleryMedia({
-    isAdmin,
-    galleryStatus: gallery.status,
-    privacyMode: gallery.privacyMode,
-    requireGuestEmail: gallery.requireGuestEmail,
-    session,
-  });
+  const canAccess = previewAsClient
+    ? gallery.status !== "archived"
+    : canAccessGalleryMedia({
+        isAdmin,
+        galleryStatus: gallery.status,
+        privacyMode: gallery.privacyMode,
+        requireGuestEmail: gallery.requireGuestEmail,
+        session,
+      });
 
   let effectiveRole: EffectiveViewerRole | null = null;
   if (isAdmin) {
     effectiveRole = "admin";
+  } else if (previewAsClient && canAccess) {
+    effectiveRole = "client";
   } else if (canAccess) {
     effectiveRole = session?.role === "client" ? "client" : "guest";
   }
@@ -387,7 +406,9 @@ export async function resolveGalleryViewer(
   return {
     isAdmin,
     isStudioOwner,
+    previewMode,
     previewAsGuest,
+    previewAsClient,
     adminEmail,
     adminName,
     session,
