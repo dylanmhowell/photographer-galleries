@@ -264,7 +264,7 @@ function initGalleryBulkActions(): void {
       card.draggable = true;
     }
     card.className = [
-      "overflow-hidden rounded-xl border bg-white transition",
+      "overflow-hidden border bg-white transition",
       photo.isCover
         ? "border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/25"
         : "border-[var(--color-line)]",
