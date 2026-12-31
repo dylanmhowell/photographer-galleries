@@ -81,6 +81,8 @@ export function selectStudioGalleriesWithStats(db: Db, studioId: string) {
       clientName: galleries.clientName,
       clientEmail: galleries.clientEmail,
       coverPhotoId: galleries.coverPhotoId,
+      coverFocalX: galleries.coverFocalX,
+      coverFocalY: galleries.coverFocalY,
       coverR2KeyPrefix: photos.r2KeyPrefix,
       eventDate: galleries.eventDate,
       status: galleries.status,
@@ -107,6 +109,15 @@ export function addMonths(date: Date, months: number): Date {
 
 export type DashboardStatusFilter = "all" | "active" | "draft" | "archived";
 export type DashboardPrivacyFilter = "all" | "standard" | "password" | "private";
+export type DashboardViewMode = "grid" | "list";
+
+export const DASHBOARD_VIEW_STORAGE_KEY = "pg_dashboard_view_mode";
+
+export function normalizeDashboardViewMode(
+  raw: string | null | undefined,
+): DashboardViewMode {
+  return raw?.trim().toLowerCase() === "list" ? "list" : "grid";
+}
 
 export function normalizeDashboardStatusFilter(
   raw: string | null | undefined,

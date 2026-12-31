@@ -29,9 +29,11 @@ import {
 import { resolveNotice } from "../src/lib/notices";
 import {
   countPhotosByOrientation,
+  EDITOR_CLEAN_MODE_STORAGE_KEY,
   filterPhotosByOrientation,
   formatOrientationLabel,
   getPhotoOrientation,
+  normalizeEditorCleanMode,
   normalizeOrientationFilter,
   normalizeThumbnailFitMode,
 } from "../src/lib/photo-orientation";
@@ -361,6 +363,17 @@ test("photo orientation helpers classify, count, and filter portrait, landscape,
   assert.equal(normalizeThumbnailFitMode("FIT"), "fit");
   assert.equal(normalizeThumbnailFitMode("fill"), "fill");
   assert.equal(normalizeThumbnailFitMode("unknown"), "fill");
+
+  assert.equal(EDITOR_CLEAN_MODE_STORAGE_KEY, "pg_editor_clean_mode");
+  assert.equal(normalizeEditorCleanMode("1"), true);
+  assert.equal(normalizeEditorCleanMode("true"), true);
+  assert.equal(normalizeEditorCleanMode("  CLEAN  "), true);
+  assert.equal(normalizeEditorCleanMode("on"), true);
+  assert.equal(normalizeEditorCleanMode("0"), false);
+  assert.equal(normalizeEditorCleanMode("false"), false);
+  assert.equal(normalizeEditorCleanMode(""), false);
+  assert.equal(normalizeEditorCleanMode(null), false);
+  assert.equal(normalizeEditorCleanMode(undefined), false);
 
   assert.equal(formatOrientationLabel("portrait"), "Portrait");
   assert.equal(formatOrientationLabel("landscape"), "Landscape");

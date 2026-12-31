@@ -1058,31 +1058,44 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
           )}
         </div>
 
-        <div
-          class="inline-flex items-center rounded-lg border border-[var(--color-line)] bg-white p-0.5 text-xs"
-          role="group"
-          aria-label="Thumbnail crop mode"
-        >
+        <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            data-thumb-fit-btn="fill"
-            aria-pressed="true"
-            title="Fill uniform tiles (cropped)"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--color-ink)] px-2.5 py-1 font-semibold text-[var(--color-paper)] transition"
-          >
-            <Icon name="frame-fill" class="size-3.5" />
-            Fill
-          </button>
-          <button
-            type="button"
-            data-thumb-fit-btn="fit"
+            data-clean-mode-toggle
             aria-pressed="false"
-            title="Fit full aspect ratio inside uniform tiles"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold text-[var(--color-ink-muted)] transition hover:text-[var(--color-ink)]"
+            title="Hide filenames, dimensions, file sizes, and card controls"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-line)] bg-white px-2.5 py-1.5 text-xs font-semibold text-[var(--color-ink-muted)] transition hover:text-[var(--color-ink)]"
           >
-            <Icon name="frame-fit" class="size-3.5" />
-            Fit
+            <Icon name="sparkles" class="size-3.5" />
+            Clean mode
           </button>
+
+          <div
+            class="inline-flex items-center rounded-lg border border-[var(--color-line)] bg-white p-0.5 text-xs"
+            role="group"
+            aria-label="Thumbnail crop mode"
+          >
+            <button
+              type="button"
+              data-thumb-fit-btn="fill"
+              aria-pressed="true"
+              title="Fill uniform tiles (cropped)"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--color-ink)] px-2.5 py-1 font-semibold text-[var(--color-paper)] transition"
+            >
+              <Icon name="frame-fill" class="size-3.5" />
+              Fill
+            </button>
+            <button
+              type="button"
+              data-thumb-fit-btn="fit"
+              aria-pressed="false"
+              title="Fit full aspect ratio inside uniform tiles"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold text-[var(--color-ink-muted)] transition hover:text-[var(--color-ink)]"
+            >
+              <Icon name="frame-fit" class="size-3.5" />
+              Fit
+            </button>
+          </div>
         </div>
       </div>
     )}
@@ -1237,6 +1250,7 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
           <div
             data-photo-grid
             data-thumb-fit="fill"
+            data-clean-mode="0"
             class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
           >
           {initialEditorPhotos.map((photo) => {
@@ -1314,13 +1328,13 @@ function statusPillClasses(status: "draft" | "active" | "archived") {
                       Cover
                     </span>
                   )}
-                  <span class="pointer-events-none absolute bottom-2 right-2 inline-flex items-center justify-center rounded-md bg-stone-900/65 p-1 text-white/95 shadow-xs backdrop-blur-[2px]">
+                  <span class="editor-photo-orient-badge pointer-events-none absolute bottom-2 right-2 inline-flex items-center justify-center rounded-md bg-stone-900/65 p-1 text-white/95 shadow-xs backdrop-blur-[2px]">
                     <Icon name={orientation} class="size-3.5" />
                     <span class="sr-only">{orientationText}</span>
                   </span>
                 </div>
 
-                <div class="p-2.5">
+                <div class="editor-photo-meta p-2.5">
                   <p class="truncate text-xs font-semibold" title={photo.filename}>
                     {photo.filename}
                   </p>

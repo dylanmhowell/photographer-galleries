@@ -16,6 +16,8 @@ const SQUARE_RATIO_TOLERANCE = 1.05;
 
 export const THUMB_FIT_STORAGE_KEY = "pg_editor_thumb_fit";
 
+export const EDITOR_CLEAN_MODE_STORAGE_KEY = "pg_editor_clean_mode";
+
 /**
  * Classify a photo's orientation from its stored pixel dimensions.
  * Photos within 5% of a 1:1 aspect ratio are classified as `square`.
@@ -45,6 +47,13 @@ export function normalizeThumbnailFitMode(
   raw: string | null | undefined,
 ): ThumbnailFitMode {
   return raw?.trim().toLowerCase() === "fit" ? "fit" : "fill";
+}
+
+export function normalizeEditorCleanMode(
+  raw: string | null | undefined,
+): boolean {
+  const value = raw?.trim().toLowerCase();
+  return value === "1" || value === "true" || value === "on" || value === "clean";
 }
 
 export function countPhotosByOrientation<
