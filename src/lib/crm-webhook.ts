@@ -1,7 +1,11 @@
 import { z } from "zod";
 import type { Gallery, Studio } from "../db/schema";
 import type { AppEnv } from "./env";
-import { decryptAtRest, sanitizePublicHttpsUrl } from "./security";
+import {
+  decryptAtRest,
+  fetchWithTimeout,
+  sanitizePublicHttpsUrl,
+} from "./security";
 
 export type CrmGalleryWebhookPayload = {
   jobId?: string;
@@ -119,23 +123,21 @@ export async function deliverGalleryToCrm(opts: {
     };
   }
 
-  const doFetch = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    Math.max(500, opts.timeoutMs ?? 10_000),
-  );
   try {
-    const res = await doFetch(safeUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${opts.secret}`,
+    const res = await fetchWithTimeout(
+      safeUrl,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${opts.secret}`,
+        },
+        body: JSON.stringify(opts.payload),
+        redirect: "manual",
       },
-      body: JSON.stringify(opts.payload),
-      redirect: "manual",
-      signal: controller.signal,
-    });
+      Math.max(500, opts.timeoutMs ?? 10_000),
+      opts.fetchImpl,
+    );
 
     if (res.status >= 300 && res.status < 400) {
       return {
@@ -172,8 +174,6 @@ export async function deliverGalleryToCrm(opts: {
       status: 0,
       error: err instanceof Error ? err.message : "Network error reaching CRM",
     };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -328,24 +328,21 @@ export async function dispatchCrmActivityWebhook(opts: {
     download: opts.download,
   });
 
-  const doFetch = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    Math.max(500, opts.timeoutMs ?? 4000),
-  );
-
   try {
-    const res = await doFetch(config.url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.secret}`,
+    const res = await fetchWithTimeout(
+      config.url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${config.secret}`,
+        },
+        body: JSON.stringify(payload),
+        redirect: "manual",
       },
-      body: JSON.stringify(payload),
-      redirect: "manual",
-      signal: controller.signal,
-    });
+      Math.max(500, opts.timeoutMs ?? 4000),
+      opts.fetchImpl,
+    );
     if (res.status >= 300 && res.status < 400) {
       return {
         sent: true,
@@ -368,7 +365,5 @@ export async function dispatchCrmActivityWebhook(opts: {
       error:
         err instanceof Error ? err.message : "Network error reaching CRM activity webhook",
     };
-  } finally {
-    clearTimeout(timeout);
   }
 }

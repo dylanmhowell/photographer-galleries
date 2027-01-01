@@ -1,6 +1,6 @@
 import type { Studio } from "../db/schema";
 import type { AppEnv } from "./env";
-import { sanitizePublicHttpsUrl } from "./security";
+import { fetchWithTimeout, sanitizePublicHttpsUrl } from "./security";
 
 export type BlogDeployHookEvent =
   | "story.published"
@@ -59,26 +59,23 @@ export async function triggerBlogDeployHook(opts: {
     return { triggered: false, ok: false, status: 0 };
   }
 
-  const doFetch = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    Math.max(500, opts.timeoutMs ?? 5000),
-  );
-
   try {
-    const res = await doFetch(safeUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        event: opts.event,
-        ...(opts.storySlug ? { storySlug: opts.storySlug } : {}),
-        ...(opts.storyTitle ? { storyTitle: opts.storyTitle } : {}),
-        triggeredAt: new Date().toISOString(),
-      }),
-      redirect: "manual",
-      signal: controller.signal,
-    });
+    const res = await fetchWithTimeout(
+      safeUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: opts.event,
+          ...(opts.storySlug ? { storySlug: opts.storySlug } : {}),
+          ...(opts.storyTitle ? { storyTitle: opts.storyTitle } : {}),
+          triggeredAt: new Date().toISOString(),
+        }),
+        redirect: "manual",
+      },
+      Math.max(500, opts.timeoutMs ?? 5000),
+      opts.fetchImpl,
+    );
 
     if (res.status >= 300 && res.status < 400) {
       return {
@@ -109,7 +106,5 @@ export async function triggerBlogDeployHook(opts: {
           ? err.message
           : "Network error triggering deploy hook",
     };
-  } finally {
-    clearTimeout(timeout);
   }
 }

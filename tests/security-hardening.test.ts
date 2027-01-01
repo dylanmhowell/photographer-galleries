@@ -15,7 +15,11 @@ import {
   validateGallerySessionForPolicy,
   verifyGallerySessionToken,
 } from "../src/lib/gallery-session";
-import { encryptAtRest, sanitizePublicHttpsUrl } from "../src/lib/security";
+import {
+  encryptAtRest,
+  fetchWithTimeout,
+  sanitizePublicHttpsUrl,
+} from "../src/lib/security";
 
 const SESSION_SECRET = "test-session-secret-0123456789abcdef0123456789";
 
@@ -325,4 +329,49 @@ test("outbound webhooks set redirect: 'manual' and reject 3xx redirect responses
   assert.equal(deployRes.status, 307);
 
   assert.deepEqual(seenRedirects, ["manual", "manual", "manual"]);
+});
+
+test("fetchWithTimeout resolves with an AbortSignal, aborts on timeout, and respects caller signal", async () => {
+  let seenSignal: AbortSignal | null | undefined;
+  const okFetch = (async (_input: unknown, init?: RequestInit) => {
+    seenSignal = init?.signal;
+    return new Response("ok", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const okRes = await fetchWithTimeout("https://example.com/ok", {}, 500, okFetch);
+  assert.equal(okRes.status, 200);
+  assert.ok(seenSignal instanceof AbortSignal);
+  assert.equal(seenSignal.aborted, false);
+
+  const hangingFetch = (async (_input: unknown, init?: RequestInit) => {
+    await new Promise<void>((_resolve, reject) => {
+      const sig = init?.signal;
+      if (sig?.aborted) {
+        reject(sig.reason ?? new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      sig?.addEventListener("abort", () => {
+        reject(sig.reason ?? new DOMException("Aborted", "AbortError"));
+      });
+    });
+    return new Response("never", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  await assert.rejects(
+    () => fetchWithTimeout("https://example.com/slow", {}, 25, hangingFetch),
+    (err: unknown) => err instanceof Error && err.name === "TimeoutError",
+  );
+
+  const caller = new AbortController();
+  setTimeout(() => caller.abort(new Error("caller-aborted")), 15);
+  await assert.rejects(
+    () =>
+      fetchWithTimeout(
+        "https://example.com/cancelled",
+        { signal: caller.signal },
+        5_000,
+        hangingFetch,
+      ),
+    /caller-aborted/,
+  );
 });

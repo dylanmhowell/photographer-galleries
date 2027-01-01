@@ -1,5 +1,10 @@
 import type { AppEnv } from "./env";
-import { sha256Hex, timingSafeEqual } from "./security";
+import {
+  DEFAULT_FETCH_TIMEOUT_MS,
+  fetchWithTimeout,
+  sha256Hex,
+  timingSafeEqual,
+} from "./security";
 
 export type PhotoVariant = "thumb" | "web" | "full";
 
@@ -507,13 +512,17 @@ export async function setR2ObjectStorageClass(opts: {
   fetchImpl?: typeof fetch;
 }): Promise<{ ok: boolean; status: number; error?: string }> {
   const req = await createR2CopyStorageClassRequest(opts);
-  const fetchFn = opts.fetchImpl ?? fetch;
 
   try {
-    const res = await fetchFn(req.url, {
-      method: req.method,
-      headers: req.headers,
-    });
+    const res = await fetchWithTimeout(
+      req.url,
+      {
+        method: req.method,
+        headers: req.headers,
+      },
+      DEFAULT_FETCH_TIMEOUT_MS,
+      opts.fetchImpl,
+    );
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       return {
