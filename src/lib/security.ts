@@ -394,6 +394,48 @@ export function sanitizePublicHttpsUrl(
   }
 }
 
+export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+
+/**
+ * Wrapper around `fetch` that enforces an abort timeout while respecting any
+ * caller-supplied `init.signal`. Compatible with Cloudflare Workers and Node.
+ */
+export async function fetchWithTimeout(
+  input: string | URL | Request,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const ms = Math.max(1, timeoutMs);
+  const controller = new AbortController();
+  const callerSignal = init.signal;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    controller.abort(
+      new DOMException(`Request timed out after ${ms}ms`, "TimeoutError"),
+    );
+  }, ms);
+
+  try {
+    return await fetchImpl(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
 const validTimeZoneCache = new Map<string, boolean>();
 
 export function isValidTimeZone(tz: string): boolean {

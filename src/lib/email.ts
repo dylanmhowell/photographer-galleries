@@ -1,5 +1,9 @@
 import type { AppEnv } from "./env";
-import { escapeHtml } from "./security";
+import {
+  DEFAULT_FETCH_TIMEOUT_MS,
+  escapeHtml,
+  fetchWithTimeout,
+} from "./security";
 
 function allowDevEmailFallback(): boolean {
   const viteEnv = (
@@ -16,6 +20,7 @@ export type SendOtpEmailOptions = {
   gallerySlug: string;
   studioName: string;
   studioReplyTo?: string | null;
+  fetchImpl?: typeof fetch;
 };
 
 /**
@@ -88,14 +93,25 @@ export async function sendGalleryOtpEmail(
     payload.reply_to = replyTo;
   }
 
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(
+      "https://api.resend.com/emails",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      DEFAULT_FETCH_TIMEOUT_MS,
+      opts.fetchImpl,
+    );
+  } catch (err) {
+    console.error("Resend OTP delivery failed", err);
+    return { delivered: false, mode: "resend" };
+  }
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");
@@ -224,15 +240,25 @@ export async function sendGalleryExpiryReminderEmail(
     payload.reply_to = replyTo;
   }
 
-  const fetchFn = opts.fetchImpl ?? fetch;
-  const response = await fetchFn("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(
+      "https://api.resend.com/emails",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      DEFAULT_FETCH_TIMEOUT_MS,
+      opts.fetchImpl,
+    );
+  } catch (err) {
+    console.error("Resend expiry reminder failed", err);
+    return { delivered: false, mode: "resend" };
+  }
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");
@@ -392,15 +418,25 @@ export async function sendGalleryDeliveryEmail(
     payload.reply_to = replyTo;
   }
 
-  const fetchFn = opts.fetchImpl ?? fetch;
-  const response = await fetchFn("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(
+      "https://api.resend.com/emails",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      DEFAULT_FETCH_TIMEOUT_MS,
+      opts.fetchImpl,
+    );
+  } catch (err) {
+    console.error("Resend delivery email failed", err);
+    return { delivered: false, mode: "resend" };
+  }
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");
